@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dessin sur quadrillage</title>
+<meta name="claude:search" content="Outil de dessin sur papier quadrillé dans le navigateur. On choisit une grille à petits carreaux ou isométrique, tracée en lignes ou en points, puis on dessine au crayon libre ou en traits droits aimantés aux nœuds de la grille. Ressemble à une feuille de cahier ou à du papier isométrique, avec palette de couleurs, gomme et annulation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Quadrillage<span>.</span></h1>
+
+  <div class="grp" role="group" aria-label="Type de grille">
+    <span class="lbl">Grille</span>
+    <div class="seg" id="gType">
+      <button data-v="square" aria-pressed="true"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1 6h16M1 12h16M6 1v16M12 1v16"/></svg>Petits carreaux</button>
+      <button data-v="iso" aria-pressed="false"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M9 1v16M1 5l16 9M1 14l16-9"/></svg>Isométrique</button>
+    </div>
+  </div>
+
+  <div class="grp" role="group" aria-label="Style de grille">
+    <span class="lbl">Style</span>
+    <div class="seg" id="gStyle">
+      <button data-v="lines" aria-pressed="true">Lignes</button>
+      <button data-v="dots" aria-pressed="false">Points</button>
+    </div>
+    <label class="pick" title="Taille des cases">Cases<input type="range" id="cell" min="12" max="60" step="2" value="24"><output id="cellVal">24 px</output></label>
+  </div>
+
+  <div class="grp" role="group" aria-label="Couleurs de la feuille">
+    <span class="lbl">Feuille</span>
+    <label class="pick" title="Couleur du fond">Fond<input type="color" id="bgCol"></label>
+    <label class="pick" title="Couleur de la grille">Grille<input type="color" id="gridCol"></label>
+    <label class="pick" title="Opacité de la grille">Opacité<input type="range" id="gridAlpha" min="0" max="100" value="100"><output id="alphaVal">100 %</output></label>
+    <button class="ib" id="sheetReset" title="Revenir aux couleurs de base" aria-label="Couleurs de base"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 9a6 6 0 106-6H6M6 1L4 3l2 2"/></svg></button>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="grp" role="group" aria-label="Outil">
+    <div class="seg" id="tool">
+      <button data-v="pen" aria-pressed="false" title="Crayon libre"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 15l1-4 8-8 3 3-8 8-4 1z"/></svg>Crayon</button>
+      <button data-v="line" aria-pressed="true" title="Trait droit, aimanté aux nœuds"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 15L15 3"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/></svg>Trait</button>
+      <button data-v="erase" aria-pressed="false" title="Gomme"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/></svg>Gomme</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="snap" checked>Aimanter</label>
+  </div>
+
+  <div class="grp" role="group" aria-label="Couleur et épaisseur">
+    <div class="grp" id="pal"></div>
+    <input type="color" id="custom" value="#7a4cc2" aria-label="Autre couleur" title="Autre couleur">
+    <label class="pick" title="Épaisseur du trait">Épaisseur<input type="range" id="size" min="1" max="16" value="3"><output id="sizeVal">3 px</output></label>
+  </div>
+
+  <div class="grp">
+    <button class="ib" id="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4L2 8l4 4M2 8h9a5 5 0 010 10"/></svg></button>
+    <button class="ib" id="redo" title="Rétablir (Ctrl+Y)" aria-label="Rétablir"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 4l4 4-4 4M16 8H7a5 5 0 000 10"/></svg></button>
+    <button class="ib" id="clear" title="Tout effacer">Effacer</button>
+    <button class="ib" id="copy" title="Copier le dessin comme image">Copier l'image</button>
+  </div>
+</header>
+<main>
+  <div class="sheet" id="sheet">
+    <canvas id="grid"></canvas>
+    <canvas id="draw"></canvas>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+</main>
+
+<script src="script.js"></script>
+</body>
+</html>
