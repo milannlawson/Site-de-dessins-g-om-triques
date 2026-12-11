@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dessin sur quadrillage</title>
-<meta name="claude:search" content="Outil de dessin sur papier quadrillé dans le navigateur. On choisit une grille à petits carreaux ou isométrique, tracée en lignes ou en points, puis on dessine avec une boîte à outils inspirée des logiciels de dessin vectoriel : sélection, sélection directe, trait, plume, rectangle, ellipse, crayon, ciseaux, gomme, pipette et pot de peinture. Ressemble à une feuille de cahier ou à du papier isométrique.">
+<meta name="claude:search" content="Outil de dessin sur papier quadrillé dans le navigateur. On choisit une grille à petits carreaux ou isométrique, tracée en lignes ou en points, puis on dessine avec une boîte à outils inspirée des logiciels de dessin vectoriel : sélection, sélection directe, trait, plume, rectangle, ellipse, crayon, ciseaux, gomme, pipette et pot de peinture. On choisit d’abord le format de la toile : A4, A3 ou carré, en portrait ou en paysage. Ressemble à une feuille de cahier ou à du papier isométrique.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -12,6 +12,8 @@
 <body>
 <header>
   <h1>Quadrillage<span>.</span></h1>
+
+  <button class="ib fmtb" id="fmtBtn" title="Format de la toile">A4 · portrait</button>
 
   <div class="grp" role="group" aria-label="Type de grille">
     <span class="lbl">Grille</span>
@@ -57,6 +59,7 @@
 </header>
 <main>
   <aside class="tools" id="tools" aria-label="Boîte à outils">
+    <button data-t="hand" title="Main — déplacer la vue (H, ou Espace)" aria-label="Main — déplacer la vue"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4a1.2 1.2 0 012.4 0v4M8.4 8V3a1.2 1.2 0 012.4 0v5M10.8 8V4a1.2 1.2 0 012.4 0v6c0 3-2 6-5 6-2 0-3-1-4.5-3L2 10a1.2 1.2 0 012-1.4L6 11"/></svg></button>
     <button data-t="select" title="Sélection (V)" aria-label="Sélection"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2l10 7.5-5 .8-2.3 4.7z" fill="currentColor"/></svg></button>
     <button data-t="direct" title="Sélection directe — déplacer un point (A)" aria-label="Sélection directe — déplacer un point"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2l10 7.5-5 .8-2.3 4.7z"/></svg></button>
     <button data-t="line" title="Trait droit (\)" aria-label="Trait droit"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15L15 3"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/></svg></button>
@@ -72,16 +75,40 @@
     <button id="dup" title="Dupliquer la sélection (Ctrl+D)" aria-label="Dupliquer"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="9" height="9" rx="1"/><path d="M12 6V4a1 1 0 00-1-1H4a1 1 0 00-1 1v7a1 1 0 001 1h2"/></svg></button>
     <button id="del" title="Supprimer la sélection (Suppr)" aria-label="Supprimer"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M5 5l1 10h6l1-10"/></svg></button>
   </aside>
-  <div class="wrap">
+  <div class="wrap" id="wrap">
     <div class="sheet" id="sheet">
       <canvas id="grid"></canvas>
       <canvas id="draw"></canvas>
       <canvas id="over"></canvas>
     </div>
     <p class="hint" id="hint"></p>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button id="zoomOut" title="Zoom arrière (Ctrl+−)" aria-label="Zoom arrière">−</button>
+      <button id="zoomVal" title="Taille réelle (Ctrl+1)">100 %</button>
+      <button id="zoomIn" title="Zoom avant (Ctrl++)" aria-label="Zoom avant">+</button>
+      <button id="zoomFit" title="Ajuster à la fenêtre (Ctrl+0)">Ajuster</button>
+    </div>
     <div class="toast" id="toast" role="status"></div>
   </div>
 </main>
+
+<dialog id="fmtDlg" aria-labelledby="fmtTitle">
+  <h2 id="fmtTitle">Format de la toile</h2>
+  <div class="fmts" role="group" aria-label="Format">
+    <button class="fmt" data-f="A4"><i></i><b>A4</b><small>210 × 297 mm</small></button>
+    <button class="fmt" data-f="A3"><i></i><b>A3</b><small>297 × 420 mm</small></button>
+    <button class="fmt" data-f="carre"><i></i><b>Carré</b><small>1000 × 1000 px</small></button>
+  </div>
+  <div class="seg orient" role="group" aria-label="Orientation">
+    <button data-o="portrait">Portrait</button>
+    <button data-o="paysage">Paysage</button>
+  </div>
+  <label class="chk" id="keepRow"><input type="checkbox" id="keep" checked>Garder le dessin actuel</label>
+  <div class="dlgBtns">
+    <button class="ib" id="fmtCancel">Annuler</button>
+    <button class="ib ok" id="fmtOk">Créer la toile</button>
+  </div>
+</dialog>
 
 <script src="script.js"></script>
 </body>
