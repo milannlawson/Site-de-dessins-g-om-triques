@@ -9,7 +9,8 @@ const SEL='#2f6fd6'; // couleur des repères de sélection
 const S={type:'square',style:'lines',cell:24,tool:'line',snap:true,color:COLORS[0],size:3,bg:null,gridColor:null,gridAlpha:100};
 
 /* Modèle : chaque élément est un objet
-   {id, kind:'path'|'free'|'erase', pts:[[x,y]...] en unités de case, closed, color, size, fill}
+   {id, kind:'path'|'free'|'erase', pts:[[x,y]...] en unités de case, closed, color, size}
+   ou une zone de peinture {id, kind:'paint', polys:[[[x,y]...]...], fill}, toujours sous les traits
    Les coordonnées sont exprimées en cases : changer la taille de la grille redimensionne tout le dessin. */
 let items=[],past=[],future=[],sel=new Set(),nid=1,W=0,H=0,dpr=1;
 let drag=null,cur=null,poly=null,hover=null,clip=null;
@@ -53,14 +54,20 @@ function segDist(p,a,b){
 }
 const segs=it=>{const n=it.pts.length,r=[];for(let i=0;i<n-1;i++)r.push(i);if(it.closed&&n>2)r.push(n-1);return r};
 const pt=(it,i)=>it.pts[i%it.pts.length];
+const allPts=it=>it.kind==='paint'?it.polys.flat():it.pts;
+function mapItem(it,f){ // applique f à tous les points d'un élément (trait ou zone de peinture)
+  return it.kind==='paint'?{polys:it.polys.map(r=>r.map(f))}:{pts:it.pts.map(f)};
+}
+const shift=(it,du)=>mapItem(it,([x,y])=>[x+du[0],y+du[1]]);
 function bbox(list){
   let a=[1e9,1e9],b=[-1e9,-1e9];
-  for(const it of list)for(const p of it.pts){const q=px(p);a=[Math.min(a[0],q[0]),Math.min(a[1],q[1])];b=[Math.max(b[0],q[0]),Math.max(b[1],q[1])]}
+  for(const it of list)for(const p of allPts(it)){const q=px(p);a=[Math.min(a[0],q[0]),Math.min(a[1],q[1])];b=[Math.max(b[0],q[0]),Math.max(b[1],q[1])]}
   return[a,b];
 }
 
 // --- tracé
 function path2d(it){
+  if(it.kind==='paint'){const P=new Path2D();for(const r of it.polys){r.forEach((q,i)=>{const[x,y]=px(q);i?P.lineTo(x,y):P.moveTo(x,y)});P.closePath()}return P}
   const p=it.pts.map(px),P=new Path2D();
   if(p.length===1){P.arc(p[0][0],p[0][1],Math.max(.5,it.size/2),0,7);return P}
   P.moveTo(...p[0]);
@@ -73,6 +80,7 @@ function path2d(it){
 }
 function drawItem(ctx,it){
   const P=path2d(it);ctx.save();
+  if(it.kind==='paint'){ctx.fillStyle=it.fill;ctx.fill(P,'evenodd');ctx.restore();return}
   if(it.kind==='erase')ctx.globalCompositeOperation='destination-out';
   if(it.pts.length===1){ctx.fillStyle=it.color;ctx.fill(P)}
   else{
@@ -81,21 +89,24 @@ function drawItem(ctx,it){
   }
   ctx.restore();
 }
-function hit(p,inner=false){ // inner : tester aussi l'intérieur des formes fermées non remplies // élément sous le pointeur (en px), du dessus vers le dessous
+function hit(p){ // élément sous le pointeur : les traits d'abord, puis les zones de peinture
   for(let k=items.length-1;k>=0;k--){
-    const it=items[k];if(it.kind==='erase')continue;
+    const it=items[k];if(it.kind==='erase'||it.kind==='paint')continue;
     const tol=Math.max(7,it.size/2+4);
     if(it.pts.length===1){if(Math.hypot(...px(it.pts[0]).map((v,i)=>v-p[i]))<=tol)return{it};continue}
     let best=null;
     for(const i of segs(it)){const r=segDist(p,px(pt(it,i)),px(pt(it,i+1)));if(r.d<=tol&&(!best||r.d<best.d))best={...r,i}}
     if(best)return{it,...best,edge:true};
-    if(it.closed&&(it.fill||inner)){o.setTransform(dpr,0,0,dpr,0,0);if(o.isPointInPath(path2d(it),p[0]*dpr,p[1]*dpr))return{it,inside:true}}
   }
-  return null;
+  return paintAt(p)[0]||null;
+}
+function paintAt(p){ // zones de peinture qui contiennent le point, du dessus vers le dessous
+  o.setTransform(dpr,0,0,dpr,0,0);
+  return items.filter(it=>it.kind==='paint'&&o.isPointInPath(path2d(it),p[0]*dpr,p[1]*dpr,'evenodd')).reverse().map(it=>({it,inside:true}));
 }
 function anchorAt(p,list){ // point d'ancrage proche (sélection directe)
   let best=null;
-  for(const it of list)it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10&&(!best||dd<best.d))best={it,idx,d:dd}});
+  for(const it of list)if(it.kind!=='paint')it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10&&(!best||dd<best.d))best={it,idx,d:dd}});
   return best;
 }
 
@@ -137,7 +148,8 @@ function drawGrid(){
 // --- rendu du dessin et des repères
 function render(){
   d.setTransform(dpr,0,0,dpr,0,0);d.clearRect(0,0,W,H);
-  for(const it of items)drawItem(d,it);
+  for(const it of items)if(it.kind==='paint')drawItem(d,it);
+  for(const it of items)if(it.kind!=='paint')drawItem(d,it);
   if(cur)drawItem(d,cur);
   if(poly)drawItem(d,{...poly,kind:'path'});
   overlay();
@@ -150,7 +162,8 @@ function overlay(){
   const chosen=items.filter(i=>sel.has(i.id));
   const showAnchors=S.tool==='direct'||S.tool==='select';
   for(const it of chosen){
-    o.stroke(path2d({...it,kind:it.kind==='free'?'free':'path'}));
+    o.stroke(path2d(it));
+    if(it.kind==='paint')continue;
     if(showAnchors&&(S.tool==='direct'||it.pts.length<=12))for(const q of it.pts){const[x,y]=px(q);o.fillRect(x-3,y-3,6,6);o.strokeRect(x-3,y-3,6,6)}
   }
   if(chosen.length&&S.tool==='select'){
@@ -182,23 +195,103 @@ function split(h){
   const k=items.indexOf(it);
   if(it.closed){ // une forme fermée s'ouvre au point de coupe
     const open={...base,id:nid++,pts:[q,...P.slice(i+1),...P.slice(0,i+1),q]};
-    items.splice(k,1,open);sel=new Set([open.id]);toast('Forme ouverte — coupez une seconde fois pour la séparer');
+    items.splice(k,1,open);toast('Forme ouverte — coupez une seconde fois pour la séparer');
   }else{
     const A={...base,id:nid++,pts:[...P.slice(0,i+1),q]},B={...base,id:nid++,pts:[q,...P.slice(i+1)]};
-    items.splice(k,1,A,B);sel=new Set([A.id,B.id]);toast('Trait coupé en deux');
+    items.splice(k,1,A,B);toast('Trait coupé en deux');
   }
   save();render();
 }
 
+// --- pot de peinture « dynamique » : remplit la zone réellement fermée par l'ensemble des traits
+function livePaint(p,remove){
+  const h=hit(p);
+  if(h&&h.edge&&!remove){commit();h.it.color=S.color;save();render();return}
+  const old=paintAt(p).map(r=>r.it);
+  if(remove){if(old.length){commit();items=items.filter(i=>!old.includes(i));save();render()}return}
+  const r=floodRegion(p);
+  if(r.status==='open'){toast('Cette zone n’est pas fermée');return}
+  if(r.status!=='ok')return;
+  commit();
+  items=items.filter(i=>!old.includes(i));
+  items.push({id:nid++,kind:'paint',polys:r.polys,fill:S.color}); // toujours dessinée sous les traits
+  save();render();
+}
+function floodRegion(p){
+  const k=2,w=Math.ceil(W*k),h=Math.ceil(H*k),n=w*h;
+  const sx=Math.floor(p[0]*k),sy=Math.floor(p[1]*k);
+  if(sx<0||sy<0||sx>=w||sy>=h)return{status:'out'};
+  // 1. tous les traits deviennent des murs (les peintures sont ignorées)
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.setTransform(k,0,0,k,0,0);x.lineCap='round';x.lineJoin='round';
+  for(const it of items){
+    if(it.kind==='paint')continue;
+    x.globalCompositeOperation=it.kind==='erase'?'destination-out':'source-over';
+    const P=path2d(it);
+    if(it.pts.length===1)x.fill(P);else{x.lineWidth=Math.max(1.5,it.size);x.stroke(P)}
+  }
+  const data=x.getImageData(0,0,w,h).data,wall=new Uint8Array(n);
+  for(let i=0;i<n;i++)wall[i]=data[i*4+3]>60;
+  if(wall[sy*w+sx])return{status:'wall'};
+  // 2. diffusion depuis le point cliqué ; si elle atteint le bord, la zone n'est pas fermée
+  const m=new Uint8Array(n),st=new Int32Array(n);let top=0;st[top++]=sy*w+sx;m[sy*w+sx]=1;
+  while(top){
+    const i=st[--top],xx=i%w,yy=(i-xx)/w;
+    if(xx===0||yy===0||xx===w-1||yy===h-1)return{status:'open'};
+    for(const j of[i-1,i+1,i-w,i+w])if(!m[j]&&!wall[j]){m[j]=1;st[top++]=j}
+  }
+  // 3. on élargit légèrement la zone pour qu'elle passe sous les traits (pas de liseré blanc)
+  const R=3,tmp=new Uint8Array(n);
+  for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){const i=y*w+xx;if(m[i])for(let d=-R;d<=R;d++){const X=xx+d;if(X>=0&&X<w)tmp[i+d]=1}}
+  m.fill(0);
+  for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){if(tmp[y*w+xx])for(let d=-R;d<=R;d++){const Y=y+d;if(Y>=0&&Y<h)m[Y*w+xx]=1}}
+  // 4. contour de la zone → polygones vectoriels (ils suivent ensuite la taille de la grille)
+  const V=w+1,n1=new Int32Array(V*(h+1)).fill(-1),n2=new Int32Array(V*(h+1)).fill(-1);
+  const add=(a,b)=>{if(n1[a]<0)n1[a]=b;else n2[a]=b};
+  for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){
+    if(!m[y*w+xx])continue;
+    const tl=y*V+xx,tr=tl+1,bl=tl+V,br=bl+1;
+    if(y===0||!m[(y-1)*w+xx])add(tl,tr);
+    if(xx===w-1||!m[y*w+xx+1])add(tr,br);
+    if(y===h-1||!m[(y+1)*w+xx])add(br,bl);
+    if(xx===0||!m[y*w+xx-1])add(bl,tl);
+  }
+  const polys=[],u=S.cell*k;
+  for(let s0=0;s0<n1.length;s0++){
+    if(n1[s0]<0)continue;
+    const ring=[];let v=s0,guard=0;
+    do{
+      ring.push([v%V,(v-v%V)/V]);
+      if(n1[v]<0)break;
+      const nx=n1[v];n1[v]=n2[v];n2[v]=-1;v=nx;
+    }while(v!==s0&&++guard<4e6);
+    if(ring.length<4)continue;
+    polys.push(simplify(ring,1.2).map(([a,b])=>[a/u,b/u]));
+  }
+  return polys.length?{status:'ok',polys}:{status:'none'};
+}
+function simplify(ring,eps){ // Ramer-Douglas-Peucker sur un contour fermé
+  const rdp=pts=>{
+    if(pts.length<3)return pts;
+    let mi=0,md=0;const a=pts[0],b=pts.at(-1);
+    for(let i=1;i<pts.length-1;i++){const dd=segDist(pts[i],a,b).d;if(dd>md){md=dd;mi=i}}
+    if(md<=eps)return[a,b];
+    return[...rdp(pts.slice(0,mi+1)).slice(0,-1),...rdp(pts.slice(mi))];
+  };
+  let far=0,fd=0;ring.forEach((q,i)=>{const dd=Math.hypot(q[0]-ring[0][0],q[1]-ring[0][1]);if(dd>fd){fd=dd;far=i}});
+  const A=rdp(ring.slice(0,far+1)),B=rdp([...ring.slice(far),ring[0]]);
+  return[...A.slice(0,-1),...B.slice(0,-1)];
+}
+
 // --- déplacement de la sélection
-function moveSel(du){for(const it of items)if(sel.has(it.id))it.pts=it.pts.map(([x,y])=>[x+du[0],y+du[1]])}
+function moveSel(du){for(const it of items)if(sel.has(it.id))Object.assign(it,shift(it,du))}
 function stepVec(dir){ // un cran de grille dans une direction
   const iso=S.type==='iso',h=iso?2*C30:1;
   return{ArrowLeft:[-h,0],ArrowRight:[h,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[dir];
 }
 function duplicate(){
   if(!sel.size)return;commit();
-  const off=S.type==='iso'?[2*C30,0]:[1,1],copies=items.filter(i=>sel.has(i.id)).map(i=>({...i,id:nid++,pts:i.pts.map(([x,y])=>[x+off[0],y+off[1]])}));
+  const off=S.type==='iso'?[2*C30,0]:[1,1],copies=items.filter(i=>sel.has(i.id)).map(i=>({...i,id:nid++,...shift(i,off)}));
   items.push(...copies);sel=new Set(copies.map(c=>c.id));save();render();
 }
 function removeSel(){if(!sel.size)return;commit();items=items.filter(i=>!sel.has(i.id));sel.clear();save();render()}
@@ -223,7 +316,7 @@ oc.addEventListener('pointerdown',e=>{
       if(e.shiftKey){sel.has(h.it.id)?sel.delete(h.it.id):sel.add(h.it.id)}
       else if(!sel.has(h.it.id))sel=new Set([h.it.id]);
       const first=items.find(i=>sel.has(i.id));
-      drag={mode:'move',start:u,anchor:first?first.pts[0]:u,orig:new Map(items.filter(i=>sel.has(i.id)).map(i=>[i.id,i.pts])),done:false};
+      drag={mode:'move',start:u,anchor:first?allPts(first)[0]:u,orig:new Map(items.filter(i=>sel.has(i.id)).map(i=>[i.id,JSON.parse(JSON.stringify(i))])),done:false};
     }else{if(!e.shiftKey)sel.clear();drag={mode:'marquee',a:p,b:p,base:new Set(sel)}}
     render();return;
   }
@@ -242,13 +335,8 @@ oc.addEventListener('pointerdown',e=>{
   }
   if(t==='scissors'){const h=hit(p);if(h&&h.edge)split(h);return}
   if(t==='erase'){drag={mode:'erase',done:false};eraseAt(p);return}
-  if(t==='pipette'){const h=hit(p);if(h){S.color=h.it.color;S.size=h.it.size;syncProps();save();toast('Couleur et épaisseur reprises')}return}
-  if(t==='fill'){
-    const h=hit(p,true);if(!h)return;commit();
-    if(h.it.closed){if(e.altKey)h.it.fill=null;else h.it.fill=S.color}
-    else h.it.color=S.color;
-    save();render();return;
-  }
+  if(t==='pipette'){const h=hit(p);if(h){S.color=h.it.kind==='paint'?h.it.fill:h.it.color;if(h.it.size)S.size=h.it.size;syncProps();save();toast('Couleur et épaisseur reprises')}return}
+  if(t==='fill'){livePaint(p,e.altKey);return}
 });
 oc.addEventListener('pointermove',e=>{
   const p=pos(e),u=un(p);
@@ -257,7 +345,7 @@ oc.addEventListener('pointermove',e=>{
       let du=[u[0]-drag.start[0],u[1]-drag.start[1]];
       if(S.snap){const tgt=node([drag.anchor[0]+du[0],drag.anchor[1]+du[1]]);du=[tgt[0]-drag.anchor[0],tgt[1]-drag.anchor[1]]}
       if(!drag.done&&(du[0]||du[1])){commit();drag.done=true}
-      for(const it of items)if(drag.orig.has(it.id))it.pts=drag.orig.get(it.id).map(([x,y])=>[x+du[0],y+du[1]]);
+      for(const it of items)if(drag.orig.has(it.id))Object.assign(it,shift(drag.orig.get(it.id),du));
     }else if(drag.mode==='point'){
       if(!drag.done){commit();drag.done=true}
       drag.it.pts[drag.idx]=snapU(u);
@@ -274,14 +362,14 @@ oc.addEventListener('pointermove',e=>{
   if(cur&&S.tool==='line'){cur.pts[1]=snapU(u);render();return}
   if(poly){poly.pts[poly.pts.length-1]=snapU(u);render();return}
   // survol
-  const h=['select','direct','scissors','pipette','fill','erase'].includes(S.tool)?hit(p,S.tool==='fill'):null;
+  const h=['select','direct','scissors','pipette','fill','erase'].includes(S.tool)?hit(p):null;
   if(h&&S.tool==='scissors'&&h.edge)h.cut=cutPoint(h);
   hover=h;overlay();
 });
 function endPointer(){
   if(drag&&(drag.mode==='rect'||drag.mode==='ellipse')){
     const[a,b]=bbox([cur]);
-    if(b[0]-a[0]>2&&b[1]-a[1]>2){commit();items.push(cur);sel=new Set([cur.id]);save()}
+    if(b[0]-a[0]>2&&b[1]-a[1]>2){commit();items.push(cur);save()}
     cur=null;
   }
   if(cur){
@@ -320,12 +408,13 @@ const HINTS={
   scissors:'Ciseaux : cliquez sur un trait à l’endroit où le couper. Le point bleu montre la coupe.',
   erase:'Gomme : cliquez ou passez sur les éléments à supprimer.',
   pipette:'Pipette : cliquez un élément pour reprendre sa couleur et son épaisseur.',
-  fill:'Pot de peinture : cliquez dans une forme fermée pour la remplir, Alt+clic pour retirer le remplissage. Sur un trait ouvert, change sa couleur.'
+  fill:'Pot de peinture : cliquez dans une zone fermée par des traits, même formée par plusieurs formes. Alt+clic retire la peinture. Sur un trait, change sa couleur.'
 };
 const toolBtns=[...document.querySelectorAll('#tools [data-t]')];
 function setTool(t){
   if(poly)finishPoly(false);
   S.tool=t;oc.dataset.t=t;hover=null;
+  if(t!=='select'&&t!=='direct')sel.clear(); // la sélection n'a de sens qu'avec les outils de sélection
   toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
   $('hint').textContent=HINTS[t]||'';save();render();
 }
@@ -344,7 +433,7 @@ document.addEventListener('keydown',e=>{
     else if(k==='d'){e.preventDefault();duplicate()}
     else if(k==='c'&&sel.size){clip=JSON.stringify(items.filter(i=>sel.has(i.id)));toast('Sélection copiée')}
     else if(k==='x'&&sel.size){clip=JSON.stringify(items.filter(i=>sel.has(i.id)));removeSel()}
-    else if(k==='v'&&clip){e.preventDefault();commit();const off=S.type==='iso'?[2*C30,0]:[1,1],c=JSON.parse(clip).map(i=>({...i,id:nid++,pts:i.pts.map(([x,y])=>[x+off[0],y+off[1]])}));items.push(...c);sel=new Set(c.map(i=>i.id));clip=JSON.stringify(c);save();render()}
+    else if(k==='v'&&clip){e.preventDefault();commit();const off=S.type==='iso'?[2*C30,0]:[1,1],c=JSON.parse(clip).map(i=>({...i,id:nid++,...shift(i,off)}));items.push(...c);sel=new Set(c.map(i=>i.id));clip=JSON.stringify(c);save();render()}
     return;
   }
   if(e.key==='Escape'){if(poly){poly=null}else sel.clear();render();return}
@@ -370,13 +459,15 @@ $('snap').onchange=e=>{S.snap=e.target.checked;save()};
 
 // couleur et épaisseur : s'appliquent aussi à la sélection
 let sizeGesture=false;
+const selecting=()=>S.tool==='select'||S.tool==='direct';
 function applyToSel(prop,v){
+  if(!selecting())return;
   const list=items.filter(i=>sel.has(i.id));if(!list.length)return;
-  for(const it of list)it[prop]=v;save();render();
+  for(const it of list){if(it.kind==='paint'){if(prop==='color')it.fill=v}else it[prop]=v}save();render();
 }
 $('size').oninput=e=>{
   S.size=+e.target.value;showNum();
-  if(sel.size&&!sizeGesture){commit();sizeGesture=true}
+  if(sel.size&&selecting()&&!sizeGesture){commit();sizeGesture=true}
   applyToSel('size',S.size);save();
 };
 $('size').onchange=()=>{sizeGesture=false};
@@ -386,10 +477,10 @@ function syncProps(){
   pal.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===S.color));
   $('size').value=S.size;showNum();
 }
-function setColor(c){S.color=c;if(sel.size){commit();applyToSel('color',c)}syncProps();save()}
+function setColor(c){S.color=c;if(sel.size&&selecting()){commit();applyToSel('color',c)}syncProps();save()}
 pal.onclick=e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)};
 let colorGesture=false;
-$('custom').oninput=e=>{S.color=e.target.value;if(sel.size&&!colorGesture){commit();colorGesture=true}applyToSel('color',S.color);syncProps();save()};
+$('custom').oninput=e=>{S.color=e.target.value;if(sel.size&&selecting()&&!colorGesture){commit();colorGesture=true}applyToSel('color',S.color);syncProps();save()};
 $('custom').onchange=()=>{colorGesture=false};
 
 $('bgCol').oninput=e=>{S.bg=e.target.value;drawGrid();save()};
