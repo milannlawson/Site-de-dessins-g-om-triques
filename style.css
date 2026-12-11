@@ -36,7 +36,7 @@ input[type=color]{width:30px;height:30px;border:0;padding:0;background:none;curs
 
 main{flex:1;display:flex;gap:clamp(8px,1.2vw,14px);padding:clamp(8px,1.6vw,20px);min-height:0}
 .wrap{flex:1;position:relative;min-height:0}
-.sheet{position:absolute;inset:0;background:var(--paper);border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08),0 10px 30px -12px rgba(20,30,60,.28);overflow:hidden}
+.sheet{position:absolute;inset:0 0 40px 0;overflow:hidden}
 .sheet canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #grid,#draw{pointer-events:none}
 #over{cursor:crosshair}
@@ -51,7 +51,7 @@ main{flex:1;display:flex;gap:clamp(8px,1.2vw,14px);padding:clamp(8px,1.6vw,20px)
 .tools button:disabled{opacity:.35;cursor:default;background:none}
 .tools svg{width:20px;height:20px}
 .tsep{height:1px;background:var(--line);margin:4px 2px;flex:none}
-.hint{position:absolute;left:10px;bottom:8px;margin:0;max-width:calc(100% - 20px);font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--paper) 88%,transparent);padding:4px 8px;border-radius:6px;pointer-events:none}
+.hint{position:absolute;left:10px;bottom:0;margin:0;max-width:calc(100% - 20px);font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--paper) 88%,transparent);padding:4px 8px;border-radius:6px;pointer-events:none}
 @media(max-width:600px){main{flex-direction:column}.tools{flex-direction:row;align-self:stretch;overflow-x:auto;overflow-y:visible}.tsep{width:1px;height:auto;margin:2px 4px}.wrap{min-height:300px}}
 .toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none}
 .toast.on{opacity:1}
@@ -60,3 +60,29 @@ main{flex:1;display:flex;gap:clamp(8px,1.2vw,14px);padding:clamp(8px,1.6vw,20px)
 .pick{display:flex;align-items:center;gap:6px;font-size:14px;min-height:40px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:var(--chip);cursor:pointer;white-space:nowrap}
 .pick input[type=color]{width:24px;height:24px}
 .pick output{font-size:13px;color:var(--mute);min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
+
+/* format de la toile */
+.fmtb{font-weight:600;white-space:nowrap}
+dialog{border:0;border-radius:16px;padding:24px;background:var(--paper);color:var(--ink);width:min(440px,calc(100vw - 32px));box-shadow:0 20px 60px -10px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(15,20,30,.45)}
+dialog h2{font:700 26px/1.1 Kalam,cursive;margin:0 0 16px}
+.fmts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.fmt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 6px;border:1px solid var(--line);border-radius:12px;background:var(--chip);cursor:pointer}
+.fmt i{display:block;height:64px;max-width:90%;aspect-ratio:794/1123;background:#fffad8;border:1.5px solid #0cc0b4;border-radius:2px;background-image:linear-gradient(#0cc0b455 1px,transparent 1px),linear-gradient(90deg,#0cc0b455 1px,transparent 1px);background-size:8px 8px;margin-bottom:4px}
+.fmt[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.fmt small{font-size:13px;color:var(--mute)}
+.orient{margin-bottom:10px}
+.orient button:disabled{opacity:.4;cursor:default}
+.dlgBtns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.ib.ok{background:var(--ink);color:var(--paper);border-color:var(--ink);font-weight:600}
+[hidden]{display:none!important}
+
+/* zoom */
+#over[data-t=hand],#over[data-space]{cursor:grab}
+#over[data-pan]{cursor:grabbing}
+.zoom{position:absolute;right:0;bottom:0;display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--chip)}
+.zoom button{border:0;background:none;min-width:36px;height:34px;padding:0 10px;cursor:pointer;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.zoom button+button{border-left:1px solid var(--line)}
+.zoom button:hover{background:var(--line)}
+#zoomVal{min-width:64px;font-size:14px}
+@media(max-width:600px){.hint{display:none}}
