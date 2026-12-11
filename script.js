@@ -1,7 +1,14 @@
 {
 const $=id=>document.getElementById(id);
 const sheet=$('sheet'),gc=$('grid'),dc=$('draw'),oc=$('over');
-const g=gc.getContext('2d'),d=dc.getContext('2d'),o=oc.getContext('2d');
+const G=gc.getContext('2d'),d=dc.getContext('2d'),o=oc.getContext('2d');
+const wrap=$('wrap');
+// formats de toile en px (96 ppp) : largeur × hauteur en portrait
+const FORMATS={A4:{w:794,h:1123,label:'A4',mm:'210 × 297 mm'},A3:{w:1123,h:1587,label:'A3',mm:'297 × 420 mm'},carre:{w:1000,h:1000,label:'Carré',mm:'1000 × 1000 px'}};
+// vue : Z = zoom (1 = taille réelle), OX/OY = position de la toile dans la fenêtre (px écran)
+let Z=1,OX=0,OY=0,VW=0,VH=0,fitted=true;
+const view=(c,K=dpr)=>c.setTransform(K*Z,0,0,K*Z,K*OX,K*OY);
+const clearAll=c=>{c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,c.canvas.width,c.canvas.height)};
 const COLORS=['#1d2433','#2f6fd6','#d6453d','#2f9e5b','#e8a21a'];
 const SEL='#2f6fd6'; // couleur des repères de sélection
 
@@ -12,7 +19,7 @@ const S={type:'square',style:'lines',cell:24,tool:'line',snap:true,color:COLORS[
    {id, kind:'path'|'free'|'erase', pts:[[x,y]...] en unités de case, closed, color, size}
    ou une zone de peinture {id, kind:'paint', polys:[[[x,y]...]...], fill}, toujours sous les traits
    Les coordonnées sont exprimées en cases : changer la taille de la grille redimensionne tout le dessin. */
-let items=[],past=[],future=[],sel=new Set(),nid=1,W=0,H=0,dpr=1;
+let items=[],past=[],future=[],sel=new Set(),nid=1,W=794,H=1123,dpr=1;
 let drag=null,cur=null,poly=null,hover=null,clip=null;
 
 // --- sauvegarde locale (avec reprise des dessins des versions précédentes)
@@ -92,7 +99,7 @@ function drawItem(ctx,it){
 function hit(p){ // élément sous le pointeur : les traits d'abord, puis les zones de peinture
   for(let k=items.length-1;k>=0;k--){
     const it=items[k];if(it.kind==='erase'||it.kind==='paint')continue;
-    const tol=Math.max(7,it.size/2+4);
+    const tol=Math.max(7/Z,it.size/2+4/Z);
     if(it.pts.length===1){if(Math.hypot(...px(it.pts[0]).map((v,i)=>v-p[i]))<=tol)return{it};continue}
     let best=null;
     for(const i of segs(it)){const r=segDist(p,px(pt(it,i)),px(pt(it,i+1)));if(r.d<=tol&&(!best||r.d<best.d))best={...r,i}}
@@ -101,12 +108,12 @@ function hit(p){ // élément sous le pointeur : les traits d'abord, puis les zo
   return paintAt(p)[0]||null;
 }
 function paintAt(p){ // zones de peinture qui contiennent le point, du dessus vers le dessous
-  o.setTransform(dpr,0,0,dpr,0,0);
-  return items.filter(it=>it.kind==='paint'&&o.isPointInPath(path2d(it),p[0]*dpr,p[1]*dpr,'evenodd')).reverse().map(it=>({it,inside:true}));
+  view(o);const K=dpr*Z;
+  return items.filter(it=>it.kind==='paint'&&o.isPointInPath(path2d(it),p[0]*K+dpr*OX,p[1]*K+dpr*OY,'evenodd')).reverse().map(it=>({it,inside:true}));
 }
 function anchorAt(p,list){ // point d'ancrage proche (sélection directe)
   let best=null;
-  for(const it of list)if(it.kind!=='paint')it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10&&(!best||dd<best.d))best={it,idx,d:dd}});
+  for(const it of list)if(it.kind!=='paint')it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10/Z&&(!best||dd<best.d))best={it,idx,d:dd}});
   return best;
 }
 
@@ -118,15 +125,17 @@ const BG_DEFAULT='#fffad8',GRID_DEFAULT='#0cc0b4';
 const bgColor=()=>S.bg||BG_DEFAULT;
 const gridColor=()=>S.gridColor||GRID_DEFAULT;
 function applySheet(){
-  sheet.style.background=bgColor();
   $('bgCol').value=toHex(bgColor());$('gridCol').value=toHex(gridColor());
   $('gridAlpha').value=S.gridAlpha;$('alphaVal').textContent=S.gridAlpha+' %';
 }
-function drawGrid(){
-  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
-  applySheet();
+function drawGrid(g=G,K){ // g : contexte cible (écran, ou image copiée avec l'échelle K)
+  if(g===G){
+    applySheet();clearAll(g);view(g);
+    g.save();g.shadowColor='rgba(20,30,60,.28)';g.shadowBlur=24*dpr;g.shadowOffsetY=8*dpr;g.fillStyle=bgColor();g.fillRect(0,0,W,H);g.restore();
+  }else{g.setTransform(K,0,0,K,0,0);g.fillStyle=bgColor();g.fillRect(0,0,W,H)}
+  g.save();g.beginPath();g.rect(0,0,W,H);g.clip();
   const s=S.cell,col=gridColor(),r=Math.max(1.1,s/16);
-  g.globalAlpha=S.gridAlpha/100;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;g.beginPath();
+  g.globalAlpha=S.gridAlpha/100;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=g===G?1/Z:1; // 1 px à l'écran, quel que soit le zoomg.beginPath();
   if(S.type==='square'){
     if(S.style==='lines'){
       for(let x=0;x<=W;x+=s){g.moveTo(Math.round(x)+.5,0);g.lineTo(Math.round(x)+.5,H)}
@@ -143,45 +152,82 @@ function drawGrid(){
       g.stroke();
     }else{for(let i=0;i*w<=W+w;i++){const off=(i%2)*s/2;for(let y=off-s;y<=H+s;y+=s){g.moveTo(i*w+r,y);g.arc(i*w,y,r,0,7)}}g.fill()}
   }
+  g.restore();g.globalAlpha=1;
 }
 
 // --- rendu du dessin et des repères
 function render(){
-  d.setTransform(dpr,0,0,dpr,0,0);d.clearRect(0,0,W,H);
+  clearAll(d);view(d);
+  d.save();d.beginPath();d.rect(0,0,W,H);d.clip(); // le dessin ne déborde pas de la toile
   for(const it of items)if(it.kind==='paint')drawItem(d,it);
   for(const it of items)if(it.kind!=='paint')drawItem(d,it);
   if(cur)drawItem(d,cur);
   if(poly)drawItem(d,{...poly,kind:'path'});
+  d.restore();
   overlay();
   $('undo').disabled=!past.length;$('redo').disabled=!future.length;
   $('dup').disabled=$('del').disabled=!sel.size;
 }
 function overlay(){
-  o.setTransform(dpr,0,0,dpr,0,0);o.clearRect(0,0,W,H);
-  o.lineWidth=1;o.strokeStyle=SEL;o.fillStyle='#fff';
+  clearAll(o);view(o);
+  const q=1/Z; // tailles des repères constantes à l'écran
+  o.lineWidth=q;o.strokeStyle=SEL;o.fillStyle='#fff';
   const chosen=items.filter(i=>sel.has(i.id));
   const showAnchors=S.tool==='direct'||S.tool==='select';
   for(const it of chosen){
     o.stroke(path2d(it));
     if(it.kind==='paint')continue;
-    if(showAnchors&&(S.tool==='direct'||it.pts.length<=12))for(const q of it.pts){const[x,y]=px(q);o.fillRect(x-3,y-3,6,6);o.strokeRect(x-3,y-3,6,6)}
+    if(showAnchors&&(S.tool==='direct'||it.pts.length<=12))for(const a of it.pts){const[x,y]=px(a);o.fillRect(x-3*q,y-3*q,6*q,6*q);o.strokeRect(x-3*q,y-3*q,6*q,6*q)}
   }
   if(chosen.length&&S.tool==='select'){
-    const[a,b]=bbox(chosen);o.setLineDash([4,3]);o.strokeRect(a[0]-6,a[1]-6,b[0]-a[0]+12,b[1]-a[1]+12);o.setLineDash([]);
+    const[a,b]=bbox(chosen);o.setLineDash([4*q,3*q]);o.strokeRect(a[0]-6*q,a[1]-6*q,b[0]-a[0]+12*q,b[1]-a[1]+12*q);o.setLineDash([]);
   }
   if(hover&&!sel.has(hover.it.id)&&['select','direct','scissors','pipette','fill','erase'].includes(S.tool)){
-    o.globalAlpha=.6;o.lineWidth=2;o.stroke(path2d({...hover.it,kind:hover.it.kind}));o.globalAlpha=1;o.lineWidth=1;
+    o.globalAlpha=.6;o.lineWidth=2*q;o.stroke(path2d(hover.it));o.globalAlpha=1;o.lineWidth=q;
   }
-  if(S.tool==='scissors'&&hover&&hover.cut){const[x,y]=px(hover.cut);o.fillStyle=SEL;o.beginPath();o.arc(x,y,5,0,7);o.fill();o.strokeStyle='#fff';o.stroke()}
-  if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];o.setLineDash([4,3]);o.strokeStyle=SEL;o.fillStyle='rgba(47,111,214,.08)';o.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.setLineDash([])}
-  if(poly){const[x,y]=px(poly.pts[0]);o.strokeStyle=SEL;o.strokeRect(x-4,y-4,8,8)}
+  if(S.tool==='scissors'&&hover&&hover.cut){const[x,y]=px(hover.cut);o.fillStyle=SEL;o.beginPath();o.arc(x,y,5*q,0,7);o.fill();o.strokeStyle='#fff';o.stroke()}
+  if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];o.setLineDash([4*q,3*q]);o.strokeStyle=SEL;o.fillStyle='rgba(47,111,214,.08)';o.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.setLineDash([])}
+  if(poly){const[x,y]=px(poly.pts[0]);o.strokeStyle=SEL;o.strokeRect(x-4*q,y-4*q,8*q,8*q)}
 }
-function resize(){
-  dpr=window.devicePixelRatio||1;W=sheet.clientWidth;H=sheet.clientHeight;
-  for(const c of[gc,dc,oc]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}
-  drawGrid();render();
+function pageSize(){
+  const f=FORMATS[S.page?.f]||FORMATS.A4,land=S.page?.o==='paysage'&&f.w!==f.h;
+  return land?[f.h,f.w]:[f.w,f.h];
 }
-const ro=new ResizeObserver(resize);ro.observe(sheet);
+function resize(){ // les canevas couvrent la fenêtre ; la toile y est placée selon le zoom
+  dpr=window.devicePixelRatio||1;[W,H]=pageSize();
+  VW=sheet.clientWidth;VH=sheet.clientHeight;
+  for(const c of[gc,dc,oc]){c.width=Math.round(VW*dpr);c.height=Math.round(VH*dpr)}
+  $('fmtBtn').textContent=fmtLabel();
+  if(fitted)fit(false);else{clampView();redraw()}
+}
+// --- zoom et déplacement de la vue (la grille garde sa taille réelle)
+const ZMIN=.05,ZMAX=8,M=16;
+const fitZ=()=>Math.max(ZMIN,Math.min((VW-2*M)/W,(VH-2*M)/H));
+function redraw(){$('zoomVal').textContent=Math.round(Z*100)+' %';drawGrid();render()}
+function fit(){Z=fitZ();OX=(VW-W*Z)/2;OY=(VH-H*Z)/2;fitted=true;redraw()}
+function zoomAt(nz,sx=VW/2,sy=VH/2){
+  nz=Math.max(Math.min(ZMIN,fitZ()),Math.min(ZMAX,nz));
+  OX=sx-(sx-OX)*nz/Z;OY=sy-(sy-OY)*nz/Z;Z=nz;fitted=false;clampView();redraw();
+}
+function panBy(dx,dy){OX+=dx;OY+=dy;fitted=false;clampView();redraw()}
+function clampView(){
+  // sur chaque axe : si la toile tient dans la fenêtre, elle reste centrée (pas de défilement) ;
+  // sinon on peut la faire défiler jusqu'à ses bords, sans aller au-delà
+  const ax=(o,size,vp)=>size<=vp-2*M?(vp-size)/2:Math.min(M,Math.max(vp-M-size,o));
+  OX=ax(OX,W*Z,VW);OY=ax(OY,H*Z,VH);
+}
+const STEPS=[.1,.15,.25,.33,.5,.67,.75,1,1.25,1.5,2,3,4,6,8];
+const stepZoom=(dir,sx,sy)=>zoomAt(dir>0?(STEPS.find(z=>z>Z+1e-3)||ZMAX):([...STEPS].reverse().find(z=>z<Z-1e-3)||ZMIN),sx,sy);
+$('zoomIn').onclick=()=>stepZoom(1);$('zoomOut').onclick=()=>stepZoom(-1);
+$('zoomVal').onclick=()=>zoomAt(1);$('zoomFit').onclick=()=>fit();
+oc.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const b=oc.getBoundingClientRect(),sx=e.clientX-b.left,sy=e.clientY-b.top;
+  if(e.ctrlKey||e.metaKey)zoomAt(Z*Math.exp(-e.deltaY*(e.deltaMode?0.05:0.002)),sx,sy); // Ctrl+molette ou pincement du pavé tactile
+  else panBy(-(e.shiftKey?e.deltaY:e.deltaX),-(e.shiftKey?0:e.deltaY));
+},{passive:false});
+const fmtLabel=()=>{const f=FORMATS[S.page?.f]||FORMATS.A4;return f.label+(f.w===f.h?'':' · '+(S.page?.o==='paysage'?'paysage':'portrait'))};
+const ro=new ResizeObserver(resize);ro.observe(wrap);
 
 // --- découpe aux ciseaux
 function cutPoint(h){ // point de coupe en unités, aimanté sur un nœud situé sur le segment
@@ -218,7 +264,7 @@ function livePaint(p,remove){
   save();render();
 }
 function floodRegion(p){
-  const k=2,w=Math.ceil(W*k),h=Math.ceil(H*k),n=w*h;
+  const k=Math.min(2,Math.sqrt(3e6/(W*H))),w=Math.ceil(W*k),h=Math.ceil(H*k),n=w*h; // précision limitée sur les grands formats
   const sx=Math.floor(p[0]*k),sy=Math.floor(p[1]*k);
   if(sx<0||sy<0||sx>=w||sy>=h)return{status:'out'};
   // 1. tous les traits deviennent des murs (les peintures sont ignorées)
@@ -297,12 +343,14 @@ function duplicate(){
 function removeSel(){if(!sel.size)return;commit();items=items.filter(i=>!sel.has(i.id));sel.clear();save();render()}
 
 // --- pointeur
-const pos=e=>{const b=oc.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
+const pos=e=>{const b=oc.getBoundingClientRect();return[(e.clientX-b.left-OX)/Z,(e.clientY-b.top-OY)/Z]};
+let space=false,pan=null; // déplacement de la vue : outil Main, barre d'espace maintenue ou bouton du milieu
 const newItem=(kind,pts,closed=false)=>({id:nid++,kind,pts,closed,color:S.color,size:S.size,fill:null});
 function rectPts(a,b){return[a,[b[0],a[1]],b,[a[0],b[1]]]}
 function ellipsePts(a,b){const cx=(a[0]+b[0])/2,cy=(a[1]+b[1])/2,rx=Math.abs(b[0]-a[0])/2,ry=Math.abs(b[1]-a[1])/2,n=48;return Array.from({length:n},(_,k)=>[cx+rx*Math.cos(k/n*2*Math.PI),cy+ry*Math.sin(k/n*2*Math.PI)])}
 
 oc.addEventListener('pointerdown',e=>{
+  if(e.button===1||(e.button===0&&(space||S.tool==='hand'))){e.preventDefault();oc.setPointerCapture(e.pointerId);pan={x:e.clientX,y:e.clientY};oc.dataset.pan='1';return}
   if(e.button>0)return;
   oc.setPointerCapture(e.pointerId);
   const p=pos(e),u=un(p),t=S.tool;
@@ -339,6 +387,7 @@ oc.addEventListener('pointerdown',e=>{
   if(t==='fill'){livePaint(p,e.altKey);return}
 });
 oc.addEventListener('pointermove',e=>{
+  if(pan){panBy(e.clientX-pan.x,e.clientY-pan.y);pan={x:e.clientX,y:e.clientY};return}
   const p=pos(e),u=un(p);
   if(drag){
     if(drag.mode==='move'){
@@ -367,6 +416,7 @@ oc.addEventListener('pointermove',e=>{
   hover=h;overlay();
 });
 function endPointer(){
+  if(pan){pan=null;delete oc.dataset.pan;return}
   if(drag&&(drag.mode==='rect'||drag.mode==='ellipse')){
     const[a,b]=bbox([cur]);
     if(b[0]-a[0]>2&&b[1]-a[1]>2){commit();items.push(cur);save()}
@@ -405,6 +455,7 @@ const HINTS={
   rect:'Rectangle : glissez d’un coin à l’autre.',
   ellipse:'Ellipse : glissez pour définir le cadre de l’ellipse.',
   pen:'Crayon : dessinez à main levée.',
+  hand:'Main : glissez pour déplacer la vue. Astuce : maintenez Espace avec n’importe quel outil.',
   scissors:'Ciseaux : cliquez sur un trait à l’endroit où le couper. Le point bleu montre la coupe.',
   erase:'Gomme : cliquez ou passez sur les éléments à supprimer.',
   pipette:'Pipette : cliquez un élément pour reprendre sa couleur et son épaisseur.',
@@ -422,11 +473,15 @@ $('tools').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(
 $('dup').onclick=duplicate;$('del').onclick=removeSel;
 
 // --- clavier
-const KEYS={v:'select',a:'direct','\\':'line',p:'poly',m:'rect',l:'ellipse',b:'pen',c:'scissors',i:'pipette',k:'fill'};
+const KEYS={h:'hand',v:'select',a:'direct','\\':'line',p:'poly',m:'rect',l:'ellipse',b:'pen',c:'scissors',i:'pipette',k:'fill'};
 document.addEventListener('keydown',e=>{
   if(e.target.closest('input,select,textarea'))return;
   const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
   if(mod){
+    if(k==='+'||k==='='){e.preventDefault();stepZoom(1);return}
+    if(k==='-'){e.preventDefault();stepZoom(-1);return}
+    if(k==='0'){e.preventDefault();fit();return}
+    if(k==='1'){e.preventDefault();zoomAt(1);return}
     if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
     else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoF()}
     else if(k==='a'){e.preventDefault();sel=new Set(items.filter(i=>i.kind!=='erase').map(i=>i.id));render()}
@@ -436,6 +491,7 @@ document.addEventListener('keydown',e=>{
     else if(k==='v'&&clip){e.preventDefault();commit();const off=S.type==='iso'?[2*C30,0]:[1,1],c=JSON.parse(clip).map(i=>({...i,id:nid++,...shift(i,off)}));items.push(...c);sel=new Set(c.map(i=>i.id));clip=JSON.stringify(c);save();render()}
     return;
   }
+  if(e.key===' '){e.preventDefault();if(!space){space=true;oc.dataset.space='1'}return}
   if(e.key==='Escape'){if(poly){poly=null}else sel.clear();render();return}
   if(e.key==='Enter'&&poly){poly.pts.pop();finishPoly(false);return}
   if((e.key==='Delete'||e.key==='Backspace')&&sel.size){e.preventDefault();removeSel();return}
@@ -443,6 +499,8 @@ document.addEventListener('keydown',e=>{
   if(e.shiftKey&&k==='e'){setTool('erase');return}
   if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
 });
+
+document.addEventListener('keyup',e=>{if(e.key===' '){space=false;delete oc.dataset.space}});
 
 // --- réglages de la feuille et des traits
 function seg(id,key,fn){
@@ -494,8 +552,11 @@ $('clear').onclick=()=>{if(!items.length)return;commit();items=[];sel.clear();sa
 // --- copie de l'image (fond + grille + dessin, sans les repères)
 $('copy').onclick=async()=>{
   try{
-    const c=document.createElement('canvas');c.width=gc.width;c.height=gc.height;
-    const x=c.getContext('2d');x.fillStyle=bgColor();x.fillRect(0,0,c.width,c.height);x.drawImage(gc,0,0);x.drawImage(dc,0,0);
+    const k=2,c=document.createElement('canvas');c.width=W*k;c.height=H*k; // image au format réel, en haute définition
+    const x=c.getContext('2d');x.fillStyle=bgColor();x.fillRect(0,0,c.width,c.height);
+    drawGrid(x,k);x.globalAlpha=1;x.setTransform(k,0,0,k,0,0);
+    for(const it of items)if(it.kind==='paint')drawItem(x,it);
+    for(const it of items)if(it.kind!=='paint')drawItem(x,it);
     const blob=await new Promise(r=>c.toBlob(r,'image/png'));
     await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
     toast('Image copiée dans le presse-papiers');
@@ -504,8 +565,36 @@ $('copy').onclick=async()=>{
 
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2400)}
 
+// --- format de la toile
+const dlg=$('fmtDlg');let pick={f:'A4',o:'portrait'};
+function syncDlg(){
+  dlg.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===pick.f));
+  dlg.querySelectorAll('[data-o]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.o===pick.o);b.disabled=pick.f==='carre'});
+  dlg.querySelectorAll('.fmt i').forEach(i=>{const f=FORMATS[i.closest('[data-f]').dataset.f],land=pick.o==='paysage'&&f.w!==f.h;i.style.aspectRatio=land?f.h+'/'+f.w:f.w+'/'+f.h});
+}
+function openFmt(first){
+  pick={f:S.page?.f||'A4',o:S.page?.o||'portrait'};
+  $('keepRow').hidden=!items.length;$('fmtCancel').hidden=!!first;
+  syncDlg();
+  try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}
+}
+dlg.addEventListener('click',e=>{
+  const f=e.target.closest('[data-f]'),or=e.target.closest('[data-o]');
+  if(f){pick.f=f.dataset.f;syncDlg()}
+  if(or&&!or.disabled){pick.o=or.dataset.o;syncDlg()}
+});
+dlg.addEventListener('cancel',e=>{if(!S.page)e.preventDefault()});
+$('fmtCancel').onclick=()=>dlg.close();
+$('fmtOk').onclick=()=>{
+  S.page={...pick};
+  if(items.length&&!$('keep').checked){commit();items=[];sel.clear()}
+  save();dlg.close();fitted=true;resize();
+};
+$('fmtBtn').onclick=()=>openFmt(false);
+
 // --- démarrage
 $('cell').value=S.cell;$('snap').checked=S.snap;
 if(!HINTS[S.tool])S.tool='line';
 syncProps();setTool(S.tool);
+if(!S.page)openFmt(true); // au premier lancement, on choisit d'abord le format
 }
