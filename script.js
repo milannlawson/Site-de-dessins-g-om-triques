@@ -1,32 +1,108 @@
 {
 const $=id=>document.getElementById(id);
-const sheet=$('sheet'),gc=$('grid'),dc=$('draw'),g=gc.getContext('2d'),d=dc.getContext('2d');
+const sheet=$('sheet'),gc=$('grid'),dc=$('draw'),oc=$('over');
+const g=gc.getContext('2d'),d=dc.getContext('2d'),o=oc.getContext('2d');
 const COLORS=['#1d2433','#2f6fd6','#d6453d','#2f9e5b','#e8a21a'];
+const SEL='#2f6fd6'; // couleur des repères de sélection
+
 // bg / gridColor à null = couleurs de base (BG_DEFAULT, GRID_DEFAULT)
 const S={type:'square',style:'lines',cell:24,tool:'line',snap:true,color:COLORS[0],size:3,bg:null,gridColor:null,gridAlpha:100};
-let strokes=[],redo=[],cur=null,W=0,H=0,dpr=1;
 
-// --- sauvegarde locale
-try{const o=JSON.parse(localStorage.getItem('quadrillage')||'null');if(o){Object.assign(S,o.S||{});strokes=o.strokes||[]}}catch(e){}
-const save=()=>{try{localStorage.setItem('quadrillage',JSON.stringify({S,strokes}))}catch(e){}};
+/* Modèle : chaque élément est un objet
+   {id, kind:'path'|'free'|'erase', pts:[[x,y]...] en unités de case, closed, color, size, fill}
+   Les coordonnées sont exprimées en cases : changer la taille de la grille redimensionne tout le dessin. */
+let items=[],past=[],future=[],sel=new Set(),nid=1,W=0,H=0,dpr=1;
+let drag=null,cur=null,poly=null,hover=null,clip=null;
 
-// --- géométrie des grilles
+// --- sauvegarde locale (avec reprise des dessins des versions précédentes)
+try{
+  const o=JSON.parse(localStorage.getItem('quadrillage')||'null');
+  if(o){
+    Object.assign(S,o.S||{});
+    if(o.items)items=o.items;
+    else if(o.strokes)items=o.strokes.map(st=>{const k=st.cell||S.cell;return{kind:st.erase?'erase':st.line?'path':'free',pts:st.pts.map(([x,y])=>[x/k,y/k]),closed:false,color:st.color,size:st.size,fill:null}});
+  }
+}catch(e){}
+for(const it of items)it.id=nid++;
+const save=()=>{try{localStorage.setItem('quadrillage',JSON.stringify({S,items}))}catch(e){}};
+
+// --- historique (instantanés)
+function commit(){past.push(JSON.stringify(items));if(past.length>150)past.shift();future=[]}
+function undo(){if(!past.length)return;future.push(JSON.stringify(items));items=JSON.parse(past.pop());after()}
+function redoF(){if(!future.length)return;past.push(JSON.stringify(items));items=JSON.parse(future.pop());after()}
+function after(){const ids=new Set(items.map(i=>i.id));for(const i of[...sel])if(!ids.has(i))sel.delete(i);nid=Math.max(nid,...items.map(i=>i.id+1));save();render()}
+
+// --- géométrie
 const C30=Math.cos(Math.PI/6),T30=Math.tan(Math.PI/6);
-function nearest(x,y){
-  const s=S.cell;
-  if(S.type==='square')return[Math.round(x/s)*s,Math.round(y/s)*s];
-  const w=s*C30;let best=null,bd=1e9;
-  for(const i of[Math.floor(x/w),Math.ceil(x/w)]){
-    const off=(((i%2)+2)%2)*s/2,j=Math.round((y-off)/s),px=i*w,py=j*s+off,dd=(px-x)**2+(py-y)**2;
-    if(dd<bd){bd=dd;best=[px,py]}
+const px=([x,y])=>[x*S.cell,y*S.cell];
+const un=([x,y])=>[x/S.cell,y/S.cell];
+function node([x,y]){ // nœud de grille le plus proche, en unités de case
+  if(S.type==='square')return[Math.round(x),Math.round(y)];
+  let best=null,bd=1e9;
+  for(const i of[Math.floor(x/C30),Math.ceil(x/C30)]){
+    const off=(((i%2)+2)%2)/2,j=Math.round(y-off),p=[i*C30,j+off],dd=(p[0]-x)**2+(p[1]-y)**2;
+    if(dd<bd){bd=dd;best=p}
   }
   return best;
 }
-// résout une variable CSS (y compris light-dark()) en vraie couleur pour le canvas
+const snapU=u=>S.snap?node(u):u;
+function segDist(p,a,b){
+  const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
+  let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));
+  const q=[a[0]+t*dx,a[1]+t*dy];return{d:Math.hypot(p[0]-q[0],p[1]-q[1]),t,q};
+}
+const segs=it=>{const n=it.pts.length,r=[];for(let i=0;i<n-1;i++)r.push(i);if(it.closed&&n>2)r.push(n-1);return r};
+const pt=(it,i)=>it.pts[i%it.pts.length];
+function bbox(list){
+  let a=[1e9,1e9],b=[-1e9,-1e9];
+  for(const it of list)for(const p of it.pts){const q=px(p);a=[Math.min(a[0],q[0]),Math.min(a[1],q[1])];b=[Math.max(b[0],q[0]),Math.max(b[1],q[1])]}
+  return[a,b];
+}
+
+// --- tracé
+function path2d(it){
+  const p=it.pts.map(px),P=new Path2D();
+  if(p.length===1){P.arc(p[0][0],p[0][1],Math.max(.5,it.size/2),0,7);return P}
+  P.moveTo(...p[0]);
+  if(it.kind==='free'&&p.length>2){
+    for(let i=1;i<p.length-1;i++)P.quadraticCurveTo(p[i][0],p[i][1],(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2);
+    P.lineTo(...p.at(-1));
+  }else for(let i=1;i<p.length;i++)P.lineTo(...p[i]);
+  if(it.closed)P.closePath();
+  return P;
+}
+function drawItem(ctx,it){
+  const P=path2d(it);ctx.save();
+  if(it.kind==='erase')ctx.globalCompositeOperation='destination-out';
+  if(it.pts.length===1){ctx.fillStyle=it.color;ctx.fill(P)}
+  else{
+    if(it.closed&&it.fill){ctx.fillStyle=it.fill;ctx.fill(P)}
+    ctx.strokeStyle=it.color;ctx.lineWidth=it.size;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(P);
+  }
+  ctx.restore();
+}
+function hit(p,inner=false){ // inner : tester aussi l'intérieur des formes fermées non remplies // élément sous le pointeur (en px), du dessus vers le dessous
+  for(let k=items.length-1;k>=0;k--){
+    const it=items[k];if(it.kind==='erase')continue;
+    const tol=Math.max(7,it.size/2+4);
+    if(it.pts.length===1){if(Math.hypot(...px(it.pts[0]).map((v,i)=>v-p[i]))<=tol)return{it};continue}
+    let best=null;
+    for(const i of segs(it)){const r=segDist(p,px(pt(it,i)),px(pt(it,i+1)));if(r.d<=tol&&(!best||r.d<best.d))best={...r,i}}
+    if(best)return{it,...best,edge:true};
+    if(it.closed&&(it.fill||inner)){o.setTransform(dpr,0,0,dpr,0,0);if(o.isPointInPath(path2d(it),p[0]*dpr,p[1]*dpr))return{it,inside:true}}
+  }
+  return null;
+}
+function anchorAt(p,list){ // point d'ancrage proche (sélection directe)
+  let best=null;
+  for(const it of list)it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10&&(!best||dd<best.d))best={it,idx,d:dd}});
+  return best;
+}
+
+// --- grille
 const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
 function cssVar(n){probe.style.color=`var(${n})`;return getComputedStyle(probe).color}
 const toHex=rgb=>rgb.startsWith('#')?rgb:'#'+(rgb.match(/\d+/g)||[0,0,0]).slice(0,3).map(n=>(+n).toString(16).padStart(2,'0')).join('');
-// couleurs de base de la feuille
 const BG_DEFAULT='#fffad8',GRID_DEFAULT='#0cc0b4';
 const bgColor=()=>S.bg||BG_DEFAULT;
 const gridColor=()=>S.gridColor||GRID_DEFAULT;
@@ -38,139 +114,293 @@ function applySheet(){
 function drawGrid(){
   g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
   applySheet();
-  const s=S.cell,col=gridColor();
-  g.globalAlpha=S.gridAlpha/100;
-  g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;
-  const r=Math.max(1.1,s/16);
+  const s=S.cell,col=gridColor(),r=Math.max(1.1,s/16);
+  g.globalAlpha=S.gridAlpha/100;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;g.beginPath();
   if(S.type==='square'){
     if(S.style==='lines'){
-      g.beginPath();
       for(let x=0;x<=W;x+=s){g.moveTo(Math.round(x)+.5,0);g.lineTo(Math.round(x)+.5,H)}
       for(let y=0;y<=H;y+=s){g.moveTo(0,Math.round(y)+.5);g.lineTo(W,Math.round(y)+.5)}
       g.stroke();
-    }else{
-      g.beginPath();
-      for(let x=0;x<=W+s;x+=s)for(let y=0;y<=H+s;y+=s){g.moveTo(x+r,y);g.arc(x,y,r,0,7)}
-      g.fill();
-    }
+    }else{for(let x=0;x<=W+s;x+=s)for(let y=0;y<=H+s;y+=s){g.moveTo(x+r,y);g.arc(x,y,r,0,7)}g.fill()}
   }else{
     const w=s*C30;
     if(S.style==='lines'){
-      g.beginPath();
       for(let i=0;i*w<=W;i++){const x=Math.round(i*w)+.5;g.moveTo(x,0);g.lineTo(x,H)}
       const span=W*T30;
       for(let c=-Math.ceil(span/s)*s;c<=H;c+=s){g.moveTo(0,c);g.lineTo(W,c+span)}
       for(let c=0;c<=H+span+s;c+=s){g.moveTo(0,c);g.lineTo(W,c-span)}
       g.stroke();
-    }else{
-      g.beginPath();
-      for(let i=0;i*w<=W+w;i++){const off=(i%2)*s/2;for(let y=off-s;y<=H+s;y+=s){g.moveTo(i*w+r,y);g.arc(i*w,y,r,0,7)}}
-      g.fill();
-    }
+    }else{for(let i=0;i*w<=W+w;i++){const off=(i%2)*s/2;for(let y=off-s;y<=H+s;y+=s){g.moveTo(i*w+r,y);g.arc(i*w,y,r,0,7)}}g.fill()}
   }
 }
 
-// --- dessin
-function paint(st,ctx){
-  const p=st.pts;if(!p.length)return;
-  ctx.save();
-  ctx.globalCompositeOperation=st.erase?'destination-out':'source-over';
-  ctx.strokeStyle=st.color;ctx.fillStyle=st.color;ctx.lineWidth=st.size;ctx.lineCap='round';ctx.lineJoin='round';
-  if(p.length===1){ctx.beginPath();ctx.arc(p[0][0],p[0][1],st.size/2,0,7);ctx.fill()}
-  else{
-    ctx.beginPath();ctx.moveTo(p[0][0],p[0][1]);
-    if(p.length<3)ctx.lineTo(p[1][0],p[1][1]);
-    else{for(let i=1;i<p.length-1;i++){const mx=(p[i][0]+p[i+1][0])/2,my=(p[i][1]+p[i+1][1])/2;ctx.quadraticCurveTo(p[i][0],p[i][1],mx,my)}ctx.lineTo(p.at(-1)[0],p.at(-1)[1])}
-    ctx.stroke();
-  }
-  ctx.restore();
-}
+// --- rendu du dessin et des repères
 function render(){
   d.setTransform(dpr,0,0,dpr,0,0);d.clearRect(0,0,W,H);
-  for(const st of strokes)paint(st,d);
-  if(cur)paint(cur,d);
-  $('undo').disabled=!strokes.length;$('redo').disabled=!redo.length;
+  for(const it of items)drawItem(d,it);
+  if(cur)drawItem(d,cur);
+  if(poly)drawItem(d,{...poly,kind:'path'});
+  overlay();
+  $('undo').disabled=!past.length;$('redo').disabled=!future.length;
+  $('dup').disabled=$('del').disabled=!sel.size;
+}
+function overlay(){
+  o.setTransform(dpr,0,0,dpr,0,0);o.clearRect(0,0,W,H);
+  o.lineWidth=1;o.strokeStyle=SEL;o.fillStyle='#fff';
+  const chosen=items.filter(i=>sel.has(i.id));
+  const showAnchors=S.tool==='direct'||S.tool==='select';
+  for(const it of chosen){
+    o.stroke(path2d({...it,kind:it.kind==='free'?'free':'path'}));
+    if(showAnchors&&(S.tool==='direct'||it.pts.length<=12))for(const q of it.pts){const[x,y]=px(q);o.fillRect(x-3,y-3,6,6);o.strokeRect(x-3,y-3,6,6)}
+  }
+  if(chosen.length&&S.tool==='select'){
+    const[a,b]=bbox(chosen);o.setLineDash([4,3]);o.strokeRect(a[0]-6,a[1]-6,b[0]-a[0]+12,b[1]-a[1]+12);o.setLineDash([]);
+  }
+  if(hover&&!sel.has(hover.it.id)&&['select','direct','scissors','pipette','fill','erase'].includes(S.tool)){
+    o.globalAlpha=.6;o.lineWidth=2;o.stroke(path2d({...hover.it,kind:hover.it.kind}));o.globalAlpha=1;o.lineWidth=1;
+  }
+  if(S.tool==='scissors'&&hover&&hover.cut){const[x,y]=px(hover.cut);o.fillStyle=SEL;o.beginPath();o.arc(x,y,5,0,7);o.fill();o.strokeStyle='#fff';o.stroke()}
+  if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];o.setLineDash([4,3]);o.strokeStyle=SEL;o.fillStyle='rgba(47,111,214,.08)';o.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.setLineDash([])}
+  if(poly){const[x,y]=px(poly.pts[0]);o.strokeStyle=SEL;o.strokeRect(x-4,y-4,8,8)}
 }
 function resize(){
   dpr=window.devicePixelRatio||1;W=sheet.clientWidth;H=sheet.clientHeight;
-  for(const c of[gc,dc]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}
+  for(const c of[gc,dc,oc]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}
   drawGrid();render();
 }
 const ro=new ResizeObserver(resize);ro.observe(sheet);
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',drawGrid);
-new MutationObserver(drawGrid).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
-function pos(e){const b=dc.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]}
-dc.addEventListener('pointerdown',e=>{
-  if(e.button>0)return;
-  dc.setPointerCapture(e.pointerId);
-  let p=pos(e);
-  const isLine=S.tool==='line';
-  if(isLine&&S.snap)p=nearest(...p);
-  cur={pts:[p],color:S.color,size:S.tool==='erase'?S.size*4:S.size,erase:S.tool==='erase',line:isLine};
-  render();
-});
-dc.addEventListener('pointermove',e=>{
-  if(!cur)return;
-  let p=pos(e);
-  if(cur.line){if(S.snap)p=nearest(...p);cur.pts=[cur.pts[0],p]}
-  else{const l=cur.pts.at(-1);if((l[0]-p[0])**2+(l[1]-p[1])**2<2)return;cur.pts.push(p)}
-  render();
-});
-const end=()=>{if(!cur)return;
-  const p=cur.pts;
-  if(!(cur.line&&p.length===2&&p[0][0]===p[1][0]&&p[0][1]===p[1][1])){
-    cur.pts=p.map(([x,y])=>[Math.round(x*10)/10,Math.round(y*10)/10]);strokes.push(cur);redo=[];save();
+// --- découpe aux ciseaux
+function cutPoint(h){ // point de coupe en unités, aimanté sur un nœud situé sur le segment
+  let q=un(h.q);
+  if(S.snap){const n=node(q),a=px(pt(h.it,h.i)),b=px(pt(h.it,h.i+1));if(segDist(px(n),a,b).d<1.5)q=n}
+  return q;
+}
+function split(h){
+  const it=h.it,q=cutPoint(h),i=h.i,P=it.pts,base={kind:it.kind,color:it.color,size:it.size,fill:null,closed:false};
+  commit();
+  const k=items.indexOf(it);
+  if(it.closed){ // une forme fermée s'ouvre au point de coupe
+    const open={...base,id:nid++,pts:[q,...P.slice(i+1),...P.slice(0,i+1),q]};
+    items.splice(k,1,open);sel=new Set([open.id]);toast('Forme ouverte — coupez une seconde fois pour la séparer');
+  }else{
+    const A={...base,id:nid++,pts:[...P.slice(0,i+1),q]},B={...base,id:nid++,pts:[q,...P.slice(i+1)]};
+    items.splice(k,1,A,B);sel=new Set([A.id,B.id]);toast('Trait coupé en deux');
   }
-  cur=null;render();
-};
-dc.addEventListener('pointerup',end);dc.addEventListener('pointercancel',end);
+  save();render();
+}
 
-// --- commandes
-function undo(){if(strokes.length){redo.push(strokes.pop());save();render()}}
-function redoF(){if(redo.length){strokes.push(redo.pop());save();render()}}
-$('undo').onclick=undo;$('redo').onclick=redoF;
-let armed=0;
-$('clear').onclick=()=>{
-  if(!strokes.length)return;
-  if(Date.now()-armed>2500){armed=Date.now();toast('Cliquez encore pour tout effacer');return}
-  redo=[...strokes].reverse();strokes=[];save();render();toast('Feuille effacée — Annuler n\'est plus possible, Rétablir oui');armed=0;
+// --- déplacement de la sélection
+function moveSel(du){for(const it of items)if(sel.has(it.id))it.pts=it.pts.map(([x,y])=>[x+du[0],y+du[1]])}
+function stepVec(dir){ // un cran de grille dans une direction
+  const iso=S.type==='iso',h=iso?2*C30:1;
+  return{ArrowLeft:[-h,0],ArrowRight:[h,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[dir];
+}
+function duplicate(){
+  if(!sel.size)return;commit();
+  const off=S.type==='iso'?[2*C30,0]:[1,1],copies=items.filter(i=>sel.has(i.id)).map(i=>({...i,id:nid++,pts:i.pts.map(([x,y])=>[x+off[0],y+off[1]])}));
+  items.push(...copies);sel=new Set(copies.map(c=>c.id));save();render();
+}
+function removeSel(){if(!sel.size)return;commit();items=items.filter(i=>!sel.has(i.id));sel.clear();save();render()}
+
+// --- pointeur
+const pos=e=>{const b=oc.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
+const newItem=(kind,pts,closed=false)=>({id:nid++,kind,pts,closed,color:S.color,size:S.size,fill:null});
+function rectPts(a,b){return[a,[b[0],a[1]],b,[a[0],b[1]]]}
+function ellipsePts(a,b){const cx=(a[0]+b[0])/2,cy=(a[1]+b[1])/2,rx=Math.abs(b[0]-a[0])/2,ry=Math.abs(b[1]-a[1])/2,n=48;return Array.from({length:n},(_,k)=>[cx+rx*Math.cos(k/n*2*Math.PI),cy+ry*Math.sin(k/n*2*Math.PI)])}
+
+oc.addEventListener('pointerdown',e=>{
+  if(e.button>0)return;
+  oc.setPointerCapture(e.pointerId);
+  const p=pos(e),u=un(p),t=S.tool;
+  if(t==='select'||t==='direct'){
+    if(t==='direct'){
+      const a=anchorAt(p,[...items.filter(i=>sel.has(i.id)),...items].filter(i=>i.kind!=='erase'));
+      if(a){if(!sel.has(a.it.id))sel=new Set([a.it.id]);drag={mode:'point',it:a.it,idx:a.idx,done:false};render();return}
+    }
+    const h=hit(p);
+    if(h){
+      if(e.shiftKey){sel.has(h.it.id)?sel.delete(h.it.id):sel.add(h.it.id)}
+      else if(!sel.has(h.it.id))sel=new Set([h.it.id]);
+      const first=items.find(i=>sel.has(i.id));
+      drag={mode:'move',start:u,anchor:first?first.pts[0]:u,orig:new Map(items.filter(i=>sel.has(i.id)).map(i=>[i.id,i.pts])),done:false};
+    }else{if(!e.shiftKey)sel.clear();drag={mode:'marquee',a:p,b:p,base:new Set(sel)}}
+    render();return;
+  }
+  if(t==='pen'){cur=newItem('free',[u]);render();return}
+  if(t==='line'){const q=snapU(u);cur=newItem('path',[q,q]);render();return}
+  if(t==='rect'||t==='ellipse'){const q=snapU(u);drag={mode:t,a:q};cur=newItem('path',[q],true);render();return}
+  if(t==='poly'){
+    const q=snapU(u);
+    if(!poly){poly=newItem('path',[q,q]);}
+    else{
+      const f=poly.pts[0];
+      if(poly.pts.length>2&&Math.hypot(...px(f).map((v,i)=>v-px(q)[i]))<8){poly.pts.pop();finishPoly(true);return}
+      poly.pts[poly.pts.length-1]=q;poly.pts.push(q);
+    }
+    render();return;
+  }
+  if(t==='scissors'){const h=hit(p);if(h&&h.edge)split(h);return}
+  if(t==='erase'){drag={mode:'erase',done:false};eraseAt(p);return}
+  if(t==='pipette'){const h=hit(p);if(h){S.color=h.it.color;S.size=h.it.size;syncProps();save();toast('Couleur et épaisseur reprises')}return}
+  if(t==='fill'){
+    const h=hit(p,true);if(!h)return;commit();
+    if(h.it.closed){if(e.altKey)h.it.fill=null;else h.it.fill=S.color}
+    else h.it.color=S.color;
+    save();render();return;
+  }
+});
+oc.addEventListener('pointermove',e=>{
+  const p=pos(e),u=un(p);
+  if(drag){
+    if(drag.mode==='move'){
+      let du=[u[0]-drag.start[0],u[1]-drag.start[1]];
+      if(S.snap){const tgt=node([drag.anchor[0]+du[0],drag.anchor[1]+du[1]]);du=[tgt[0]-drag.anchor[0],tgt[1]-drag.anchor[1]]}
+      if(!drag.done&&(du[0]||du[1])){commit();drag.done=true}
+      for(const it of items)if(drag.orig.has(it.id))it.pts=drag.orig.get(it.id).map(([x,y])=>[x+du[0],y+du[1]]);
+    }else if(drag.mode==='point'){
+      if(!drag.done){commit();drag.done=true}
+      drag.it.pts[drag.idx]=snapU(u);
+    }else if(drag.mode==='marquee'){
+      drag.b=p;const x0=Math.min(drag.a[0],p[0]),x1=Math.max(drag.a[0],p[0]),y0=Math.min(drag.a[1],p[1]),y1=Math.max(drag.a[1],p[1]);
+      sel=new Set(drag.base);
+      for(const it of items){if(it.kind==='erase')continue;const[a,b]=bbox([it]);if(a[0]<=x1&&b[0]>=x0&&a[1]<=y1&&b[1]>=y0)sel.add(it.id)}
+    }else if(drag.mode==='rect'||drag.mode==='ellipse'){
+      const q=snapU(u);cur.pts=drag.mode==='rect'?rectPts(drag.a,q):ellipsePts(drag.a,q);
+    }else if(drag.mode==='erase')eraseAt(p);
+    render();return;
+  }
+  if(cur&&S.tool==='pen'){const l=px(cur.pts.at(-1));if(Math.hypot(l[0]-p[0],l[1]-p[1])<2)return;cur.pts.push(u);render();return}
+  if(cur&&S.tool==='line'){cur.pts[1]=snapU(u);render();return}
+  if(poly){poly.pts[poly.pts.length-1]=snapU(u);render();return}
+  // survol
+  const h=['select','direct','scissors','pipette','fill','erase'].includes(S.tool)?hit(p,S.tool==='fill'):null;
+  if(h&&S.tool==='scissors'&&h.edge)h.cut=cutPoint(h);
+  hover=h;overlay();
+});
+function endPointer(){
+  if(drag&&(drag.mode==='rect'||drag.mode==='ellipse')){
+    const[a,b]=bbox([cur]);
+    if(b[0]-a[0]>2&&b[1]-a[1]>2){commit();items.push(cur);sel=new Set([cur.id]);save()}
+    cur=null;
+  }
+  if(cur){
+    const ok=cur.kind==='free'||Math.hypot(...px(cur.pts[0]).map((v,i)=>v-px(cur.pts[1])[i]))>1;
+    if(ok){commit();items.push(cur);save()}
+    cur=null;
+  }
+  if(drag&&drag.done)save();
+  drag=null;render();
+}
+oc.addEventListener('pointerup',endPointer);oc.addEventListener('pointercancel',endPointer);
+oc.addEventListener('pointerleave',()=>{if(!drag){hover=null;overlay()}});
+oc.addEventListener('dblclick',()=>{if(poly){poly.pts.pop();finishPoly(false)}});
+function finishPoly(closed){
+  if(!poly)return;
+  // retire les points en double laissés par le double-clic
+  const pts=poly.pts.filter((q,i,a)=>!i||q[0]!==a[i-1][0]||q[1]!==a[i-1][1]);
+  if(pts.length>=2){poly.pts=pts;poly.closed=closed&&pts.length>2;commit();items.push(poly);save()}
+  poly=null;render();
+}
+function eraseAt(p){
+  const h=hit(p);if(!h)return;
+  if(!drag.done){commit();drag.done=true}
+  items=items.filter(i=>i!==h.it);sel.delete(h.it.id);save();render();
+}
+
+// --- boîte à outils
+const HINTS={
+  select:'Sélection : cliquez un élément, Maj+clic pour en ajouter, glissez dans le vide pour encadrer. Flèches pour déplacer, Suppr pour effacer.',
+  direct:'Sélection directe : glissez un point d’ancrage pour le déplacer.',
+  line:'Trait : glissez d’un nœud à l’autre.',
+  poly:'Plume : cliquez pour poser des points. Double-clic ou Entrée pour finir, clic sur le premier point pour fermer.',
+  rect:'Rectangle : glissez d’un coin à l’autre.',
+  ellipse:'Ellipse : glissez pour définir le cadre de l’ellipse.',
+  pen:'Crayon : dessinez à main levée.',
+  scissors:'Ciseaux : cliquez sur un trait à l’endroit où le couper. Le point bleu montre la coupe.',
+  erase:'Gomme : cliquez ou passez sur les éléments à supprimer.',
+  pipette:'Pipette : cliquez un élément pour reprendre sa couleur et son épaisseur.',
+  fill:'Pot de peinture : cliquez dans une forme fermée pour la remplir, Alt+clic pour retirer le remplissage. Sur un trait ouvert, change sa couleur.'
 };
+const toolBtns=[...document.querySelectorAll('#tools [data-t]')];
+function setTool(t){
+  if(poly)finishPoly(false);
+  S.tool=t;oc.dataset.t=t;hover=null;
+  toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+  $('hint').textContent=HINTS[t]||'';save();render();
+}
+$('tools').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)setTool(b.dataset.t)});
+$('dup').onclick=duplicate;$('del').onclick=removeSel;
+
+// --- clavier
+const KEYS={v:'select',a:'direct','\\':'line',p:'poly',m:'rect',l:'ellipse',b:'pen',c:'scissors',i:'pipette',k:'fill'};
 document.addEventListener('keydown',e=>{
-  if(!(e.ctrlKey||e.metaKey))return;
-  const k=e.key.toLowerCase();
-  if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
-  else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoF()}
+  if(e.target.closest('input,select,textarea'))return;
+  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
+  if(mod){
+    if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
+    else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoF()}
+    else if(k==='a'){e.preventDefault();sel=new Set(items.filter(i=>i.kind!=='erase').map(i=>i.id));render()}
+    else if(k==='d'){e.preventDefault();duplicate()}
+    else if(k==='c'&&sel.size){clip=JSON.stringify(items.filter(i=>sel.has(i.id)));toast('Sélection copiée')}
+    else if(k==='x'&&sel.size){clip=JSON.stringify(items.filter(i=>sel.has(i.id)));removeSel()}
+    else if(k==='v'&&clip){e.preventDefault();commit();const off=S.type==='iso'?[2*C30,0]:[1,1],c=JSON.parse(clip).map(i=>({...i,id:nid++,pts:i.pts.map(([x,y])=>[x+off[0],y+off[1]])}));items.push(...c);sel=new Set(c.map(i=>i.id));clip=JSON.stringify(c);save();render()}
+    return;
+  }
+  if(e.key==='Escape'){if(poly){poly=null}else sel.clear();render();return}
+  if(e.key==='Enter'&&poly){poly.pts.pop();finishPoly(false);return}
+  if((e.key==='Delete'||e.key==='Backspace')&&sel.size){e.preventDefault();removeSel();return}
+  if(e.key.startsWith('Arrow')&&sel.size){e.preventDefault();commit();moveSel(stepVec(e.key));save();render();return}
+  if(e.shiftKey&&k==='e'){setTool('erase');return}
+  if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
 });
 
-function seg(id,key,after){
+// --- réglages de la feuille et des traits
+function seg(id,key,fn){
   const el=$(id);
   const sync=()=>el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[key]));
-  el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;sync();save();after&&after()});
+  el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;sync();save();fn&&fn()});
   sync();
 }
-seg('gType','type',drawGrid);seg('gStyle','style',drawGrid);seg('tool','tool');
+seg('gType','type',()=>{drawGrid();render()});seg('gStyle','style',drawGrid);
 
 const showNum=()=>{$('cellVal').textContent=S.cell+' px';$('sizeVal').textContent=S.size+' px'};
-$('cell').value=S.cell;$('cell').oninput=e=>{S.cell=+e.target.value;showNum();drawGrid();save()};
-$('size').value=S.size;$('size').oninput=e=>{S.size=+e.target.value;showNum();save()};
-showNum();
-$('snap').checked=S.snap;$('snap').onchange=e=>{S.snap=e.target.checked;save()};
+$('cell').oninput=e=>{S.cell=+e.target.value;showNum();drawGrid();render();save()};
+$('snap').onchange=e=>{S.snap=e.target.checked;save()};
 
+// couleur et épaisseur : s'appliquent aussi à la sélection
+let sizeGesture=false;
+function applyToSel(prop,v){
+  const list=items.filter(i=>sel.has(i.id));if(!list.length)return;
+  for(const it of list)it[prop]=v;save();render();
+}
+$('size').oninput=e=>{
+  S.size=+e.target.value;showNum();
+  if(sel.size&&!sizeGesture){commit();sizeGesture=true}
+  applyToSel('size',S.size);save();
+};
+$('size').onchange=()=>{sizeGesture=false};
 const pal=$('pal');
 pal.innerHTML=COLORS.map(c=>`<button class="sw" data-c="${c}" style="background:${c}" aria-label="Couleur ${c}"></button>`).join('');
-function syncPal(){pal.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===S.color))}
-pal.onclick=e=>{const b=e.target.closest('.sw');if(!b)return;S.color=b.dataset.c;if(S.tool==='erase'){S.tool='pen';$('tool').querySelector('[data-v=pen]').click()}syncPal();save()};
-$('custom').oninput=e=>{S.color=e.target.value;syncPal();save()};
-syncPal();
+function syncProps(){
+  pal.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===S.color));
+  $('size').value=S.size;showNum();
+}
+function setColor(c){S.color=c;if(sel.size){commit();applyToSel('color',c)}syncProps();save()}
+pal.onclick=e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)};
+let colorGesture=false;
+$('custom').oninput=e=>{S.color=e.target.value;if(sel.size&&!colorGesture){commit();colorGesture=true}applyToSel('color',S.color);syncProps();save()};
+$('custom').onchange=()=>{colorGesture=false};
 
-// --- couleurs de la feuille
 $('bgCol').oninput=e=>{S.bg=e.target.value;drawGrid();save()};
 $('gridCol').oninput=e=>{S.gridColor=e.target.value;drawGrid();save()};
 $('gridAlpha').oninput=e=>{S.gridAlpha=+e.target.value;drawGrid();save()};
 $('sheetReset').onclick=()=>{S.bg=null;S.gridColor=null;S.gridAlpha=100;drawGrid();save();toast('Couleurs de base rétablies')};
 
-// --- copie de l'image (grille + dessin)
+$('undo').onclick=undo;$('redo').onclick=redoF;
+$('clear').onclick=()=>{if(!items.length)return;commit();items=[];sel.clear();save();render();toast('Feuille effacée — Ctrl+Z pour annuler')};
+
+// --- copie de l'image (fond + grille + dessin, sans les repères)
 $('copy').onclick=async()=>{
   try{
     const c=document.createElement('canvas');c.width=gc.width;c.height=gc.height;
@@ -181,5 +411,10 @@ $('copy').onclick=async()=>{
   }catch(err){toast('Copie refusée par le navigateur')}
 };
 
-let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)}
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2400)}
+
+// --- démarrage
+$('cell').value=S.cell;$('snap').checked=S.snap;
+if(!HINTS[S.tool])S.tool='line';
+syncProps();setTool(S.tool);
 }

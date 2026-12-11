@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dessin sur quadrillage</title>
-<meta name="claude:search" content="Outil de dessin sur papier quadrillé dans le navigateur. On choisit une grille à petits carreaux ou isométrique, tracée en lignes ou en points, puis on dessine au crayon libre ou en traits droits aimantés aux nœuds de la grille. Ressemble à une feuille de cahier ou à du papier isométrique, avec palette de couleurs, gomme et annulation.">
+<meta name="claude:search" content="Outil de dessin sur papier quadrillé dans le navigateur. On choisit une grille à petits carreaux ou isométrique, tracée en lignes ou en points, puis on dessine avec une boîte à outils inspirée des logiciels de dessin vectoriel : sélection, sélection directe, trait, plume, rectangle, ellipse, crayon, ciseaux, gomme, pipette et pot de peinture. Ressemble à une feuille de cahier ou à du papier isométrique.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -40,14 +40,7 @@
 
   <div class="sep"></div>
 
-  <div class="grp" role="group" aria-label="Outil">
-    <div class="seg" id="tool">
-      <button data-v="pen" aria-pressed="false" title="Crayon libre"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 15l1-4 8-8 3 3-8 8-4 1z"/></svg>Crayon</button>
-      <button data-v="line" aria-pressed="true" title="Trait droit, aimanté aux nœuds"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 15L15 3"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/></svg>Trait</button>
-      <button data-v="erase" aria-pressed="false" title="Gomme"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/></svg>Gomme</button>
-    </div>
-    <label class="chk"><input type="checkbox" id="snap" checked>Aimanter</label>
-  </div>
+  <label class="chk" title="Accrocher les points aux nœuds de la grille"><input type="checkbox" id="snap" checked>Aimanter</label>
 
   <div class="grp" role="group" aria-label="Couleur et épaisseur">
     <div class="grp" id="pal"></div>
@@ -63,11 +56,31 @@
   </div>
 </header>
 <main>
-  <div class="sheet" id="sheet">
-    <canvas id="grid"></canvas>
-    <canvas id="draw"></canvas>
+  <aside class="tools" id="tools" aria-label="Boîte à outils">
+    <button data-t="select" title="Sélection (V)" aria-label="Sélection"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2l10 7.5-5 .8-2.3 4.7z" fill="currentColor"/></svg></button>
+    <button data-t="direct" title="Sélection directe — déplacer un point (A)" aria-label="Sélection directe — déplacer un point"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2l10 7.5-5 .8-2.3 4.7z"/></svg></button>
+    <button data-t="line" title="Trait droit (\)" aria-label="Trait droit"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15L15 3"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/></svg></button>
+    <button data-t="poly" title="Plume — ligne brisée point par point (P)" aria-label="Plume — ligne brisée point par point"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15l4-8 5 4 5-8"/><circle cx="6" cy="7" r="1.4" fill="currentColor"/><circle cx="11" cy="11" r="1.4" fill="currentColor"/></svg></button>
+    <button data-t="rect" title="Rectangle (M)" aria-label="Rectangle"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="10" rx=".5"/></svg></button>
+    <button data-t="ellipse" title="Ellipse (L)" aria-label="Ellipse"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="9" cy="9" rx="6.5" ry="5"/></svg></button>
+    <button data-t="pen" title="Crayon — tracé libre (B)" aria-label="Crayon — tracé libre"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l1-4 8-8 3 3-8 8-4 1z"/></svg></button>
+    <button data-t="scissors" title="Ciseaux — couper un trait (C)" aria-label="Ciseaux — couper un trait"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="13.5" r="2.3"/><circle cx="13" cy="13.5" r="2.3"/><path d="M6.6 11.8L13 2.5M11.4 11.8L5 2.5"/></svg></button>
+    <button data-t="erase" title="Gomme — supprimer les éléments touchés (Maj+E)" aria-label="Gomme — supprimer les éléments touchés"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/></svg></button>
+    <button data-t="pipette" title="Pipette — reprendre couleur et épaisseur (I)" aria-label="Pipette — reprendre couleur et épaisseur"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4l3 3M12.5 2.5a1.8 1.8 0 012.5 2.5l-1.5 1.5-2.5-2.5zM10.5 5.5L3.5 12.5 3 15l2.5-.5 7-7"/></svg></button>
+    <button data-t="fill" title="Pot de peinture — remplir une forme fermée (K)" aria-label="Pot de peinture — remplir une forme fermée"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L9 3l5.5 5.5L9 14z"/><path d="M3.5 8.5h11"/><path d="M15.5 11.5s1.2 1.6 1.2 2.4a1.2 1.2 0 01-2.4 0c0-.8 1.2-2.4 1.2-2.4z" fill="currentColor"/></svg></button>
+    <span class="tsep"></span>
+    <button id="dup" title="Dupliquer la sélection (Ctrl+D)" aria-label="Dupliquer"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="9" height="9" rx="1"/><path d="M12 6V4a1 1 0 00-1-1H4a1 1 0 00-1 1v7a1 1 0 001 1h2"/></svg></button>
+    <button id="del" title="Supprimer la sélection (Suppr)" aria-label="Supprimer"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M5 5l1 10h6l1-10"/></svg></button>
+  </aside>
+  <div class="wrap">
+    <div class="sheet" id="sheet">
+      <canvas id="grid"></canvas>
+      <canvas id="draw"></canvas>
+      <canvas id="over"></canvas>
+    </div>
+    <p class="hint" id="hint"></p>
+    <div class="toast" id="toast" role="status"></div>
   </div>
-  <div class="toast" id="toast" role="status"></div>
 </main>
 
 <script src="script.js"></script>
