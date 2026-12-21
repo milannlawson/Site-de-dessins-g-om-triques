@@ -168,8 +168,13 @@ function drawGrid(g=G,K){ // g : contexte cible (écran, ou image copiée avec l
 function render(){
   clearAll(d);view(d);
   d.save();d.beginPath();d.rect(0,0,W,H);d.clip(); // le dessin ne déborde pas de la toile
-  for(const it of items)if(it.kind==='paint')drawItem(d,it);
-  for(const it of items)if(it.kind!=='paint')drawItem(d,it);
+  if(S.outline){ // mode Contours (Ctrl+Y) : uniquement les tracés, en 1 px, sans remplissage
+    d.strokeStyle='#1d2433';d.lineWidth=1/Z;d.lineJoin='round';
+    for(const it of items)if(it.kind!=='erase'&&(it.polys||it.pts.length>1))d.stroke(path2d(it));
+  }else{
+    for(const it of items)if(it.kind==='paint')drawItem(d,it);
+    for(const it of items)if(it.kind!=='paint')drawItem(d,it);
+  }
   if(cur)drawItem(d,cur);
   if(poly)drawItem(d,{...poly,kind:'path'});
   d.restore();
@@ -241,7 +246,23 @@ const fmtLabel=()=>{const f=FORMATS[S.page?.f]||FORMATS.A4;return f.label+(f.w==
 const ro=new ResizeObserver(resize);ro.observe(wrap);
 
 // --- découpe aux ciseaux
-function cutPoint(h){ // point de coupe en unités, aimanté sur un nœud situé sur le segment
+// intersection de deux segments [a,b] et [c,d] (px), ou null
+function segInter(a,b,c,d){
+  const r=[b[0]-a[0],b[1]-a[1]],s2=[d[0]-c[0],d[1]-c[1]],den=r[0]*s2[1]-r[1]*s2[0];if(Math.abs(den)<1e-12)return null;
+  const w=[c[0]-a[0],c[1]-a[1]],t=(w[0]*s2[1]-w[1]*s2[0])/den,u=(w[0]*r[1]-w[1]*r[0])/den;
+  return t>=-1e-9&&t<=1+1e-9&&u>=-1e-9&&u<=1+1e-9?[a[0]+r[0]*t,a[1]+r[1]*t]:null;
+}
+const ringSegs=it=>it.polys?it.polys.flatMap(r=>r.map((p,i)=>[px(p),px(r[(i+1)%r.length])])):segs(it).map(i=>[px(pt(it,i)),px(pt(it,i+1))]);
+function cutPoint(h){ // point de coupe en unités : aimanté d'abord aux intersections, puis aux nœuds de la grille
+  if(S.snap){
+    const a=px(pt(h.it,h.i)),b=px(pt(h.it,h.i+1)),T=10/Z;let best=null;
+    for(const it of items){if(it.kind==='erase'||it.kind==='paint')continue;
+      ringSegs(it).forEach(([c,d],j)=>{
+        if(it===h.it&&Math.abs(j-h.i)<=1)return; // le segment lui-même et ses voisins (même extrémité)
+        const x=segInter(a,b,c,d);if(!x)return;const dd=Math.hypot(x[0]-h.q[0],x[1]-h.q[1]);if(dd<T&&(!best||dd<best.d))best={d:dd,x};
+      })}
+    if(best)return un(best.x);
+  }
   let q=un(h.q);
   if(S.snap){const n=node(q),a=px(pt(h.it,h.i)),b=px(pt(h.it,h.i+1));if(segDist(px(n),a,b).d<1.5)q=n}
   return q;
@@ -548,7 +569,8 @@ document.addEventListener('keydown',e=>{
     if(k==='0'){e.preventDefault();fit();return}
     if(k==='1'){e.preventDefault();zoomAt(1);return}
     if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
-    else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoF()}
+    else if(k==='z'&&e.shiftKey){e.preventDefault();redoF()}
+    else if(k==='y'){e.preventDefault();toggleOutline()}
     else if(k==='a'){e.preventDefault();sel=new Set(items.filter(i=>i.kind!=='erase').map(i=>i.id));render()}
     else if(k==='d'){e.preventDefault();duplicate()}
     else if(k==='c'&&sel.size){clip=JSON.stringify(items.filter(i=>sel.has(i.id)));toast('Sélection copiée')}
@@ -613,6 +635,8 @@ $('gridAlpha').oninput=e=>{S.gridAlpha=+e.target.value;drawGrid();save()};
 $('sheetReset').onclick=()=>{S.bg=null;S.gridColor=null;S.gridAlpha=100;drawGrid();save();toast('Couleurs de base rétablies')};
 
 $('undo').onclick=undo;$('redo').onclick=redoF;
+function toggleOutline(){S.outline=!S.outline;$('outline').setAttribute('aria-pressed',!!S.outline);save();render();toast(S.outline?'Contours seulement (Ctrl+Y pour revenir)':'Aperçu normal')}
+$('outline').onclick=toggleOutline;$('outline').setAttribute('aria-pressed',!!S.outline);
 $('clear').onclick=()=>{if(!items.length)return;commit();items=[];sel.clear();save();render();toast('Feuille effacée — Ctrl+Z pour annuler')};
 
 // --- copie de l'image (fond + grille + dessin, sans les repères)
