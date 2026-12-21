@@ -61,9 +61,9 @@ function segDist(p,a,b){
 }
 const segs=it=>{const n=it.pts.length,r=[];for(let i=0;i<n-1;i++)r.push(i);if(it.closed&&n>2)r.push(n-1);return r};
 const pt=(it,i)=>it.pts[i%it.pts.length];
-const allPts=it=>it.kind==='paint'?it.polys.flat():it.pts;
+const allPts=it=>it.polys?it.polys.flat():it.pts;
 function mapItem(it,f){ // applique f à tous les points d'un élément (trait ou zone de peinture)
-  return it.kind==='paint'?{polys:it.polys.map(r=>r.map(f))}:{pts:it.pts.map(f)};
+  return it.polys?{polys:it.polys.map(r=>r.map(f))}:{pts:it.pts.map(f)};
 }
 const shift=(it,du)=>mapItem(it,([x,y])=>[x+du[0],y+du[1]]);
 function bbox(list){
@@ -74,7 +74,7 @@ function bbox(list){
 
 // --- tracé
 function path2d(it){
-  if(it.kind==='paint'){const P=new Path2D();for(const r of it.polys){r.forEach((q,i)=>{const[x,y]=px(q);i?P.lineTo(x,y):P.moveTo(x,y)});P.closePath()}return P}
+  if(it.polys){const P=new Path2D();for(const r of it.polys){r.forEach((q,i)=>{const[x,y]=px(q);i?P.lineTo(x,y):P.moveTo(x,y)});P.closePath()}return P}
   const p=it.pts.map(px),P=new Path2D();
   if(p.length===1){P.arc(p[0][0],p[0][1],Math.max(.5,it.size/2),0,7);return P}
   P.moveTo(...p[0]);
@@ -88,6 +88,10 @@ function path2d(it){
 function drawItem(ctx,it){
   const P=path2d(it);ctx.save();
   if(it.kind==='paint'){ctx.fillStyle=it.fill;ctx.fill(P,'evenodd');ctx.restore();return}
+  if(it.kind==='shape'){ // forme issue du Pathfinder : remplissage pair-impair (trous) et contour
+    if(it.fill){ctx.fillStyle=it.fill;ctx.fill(P,'evenodd')}
+    if(it.color){ctx.strokeStyle=it.color;ctx.lineWidth=it.size;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(P)}
+    ctx.restore();return}
   if(it.kind==='erase')ctx.globalCompositeOperation='destination-out';
   if(it.pts.length===1){ctx.fillStyle=it.color;ctx.fill(P)}
   else{
@@ -100,6 +104,11 @@ function hit(p){ // élément sous le pointeur : les traits d'abord, puis les zo
   for(let k=items.length-1;k>=0;k--){
     const it=items[k];if(it.kind==='erase'||it.kind==='paint')continue;
     const tol=Math.max(7/Z,it.size/2+4/Z);
+    if(it.kind==='shape'){ // contour, ou intérieur si la forme est remplie
+      for(const r of it.polys)for(let i=0;i<r.length;i++)if(segDist(p,px(r[i]),px(r[(i+1)%r.length])).d<=tol)return{it};
+      if(it.fill){view(o);const K=dpr*Z;if(o.isPointInPath(path2d(it),p[0]*K+dpr*OX,p[1]*K+dpr*OY,'evenodd'))return{it}}
+      continue;
+    }
     if(it.pts.length===1){if(Math.hypot(...px(it.pts[0]).map((v,i)=>v-p[i]))<=tol)return{it};continue}
     let best=null;
     for(const i of segs(it)){const r=segDist(p,px(pt(it,i)),px(pt(it,i+1)));if(r.d<=tol&&(!best||r.d<best.d))best={...r,i}}
@@ -113,7 +122,7 @@ function paintAt(p){ // zones de peinture qui contiennent le point, du dessus ve
 }
 function anchorAt(p,list){ // point d'ancrage proche (sélection directe)
   let best=null;
-  for(const it of list)if(it.kind!=='paint')it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10/Z&&(!best||dd<best.d))best={it,idx,d:dd}});
+  for(const it of list)if(!it.polys)it.pts.forEach((q,idx)=>{const dd=Math.hypot(px(q)[0]-p[0],px(q)[1]-p[1]);if(dd<=10/Z&&(!best||dd<best.d))best={it,idx,d:dd}});
   return best;
 }
 
@@ -167,6 +176,7 @@ function render(){
   overlay();
   $('undo').disabled=!past.length;$('redo').disabled=!future.length;
   $('dup').disabled=$('del').disabled=!sel.size;
+
 }
 function overlay(){
   clearAll(o);view(o);
@@ -176,7 +186,7 @@ function overlay(){
   const showAnchors=S.tool==='direct'||S.tool==='select';
   for(const it of chosen){
     o.stroke(path2d(it));
-    if(it.kind==='paint')continue;
+    if(it.polys)continue;
     if(showAnchors&&(S.tool==='direct'||it.pts.length<=12))for(const a of it.pts){const[x,y]=px(a);o.fillRect(x-3*q,y-3*q,6*q,6*q);o.strokeRect(x-3*q,y-3*q,6*q,6*q)}
   }
   if(chosen.length&&S.tool==='select'){
@@ -188,6 +198,7 @@ function overlay(){
   if(S.tool==='scissors'&&hover&&hover.cut){const[x,y]=px(hover.cut);o.fillStyle=SEL;o.beginPath();o.arc(x,y,5*q,0,7);o.fill();o.strokeStyle='#fff';o.stroke()}
   if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];o.setLineDash([4*q,3*q]);o.strokeStyle=SEL;o.fillStyle='rgba(47,111,214,.08)';o.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);o.setLineDash([])}
   if(poly){const[x,y]=px(poly.pts[0]);o.strokeStyle=SEL;o.strokeRect(x-4*q,y-4*q,8*q,8*q)}
+  sbDraw();
 }
 function pageSize(){
   const f=FORMATS[S.page?.f]||FORMATS.A4,land=S.page?.o==='paysage'&&f.w!==f.h;
@@ -274,7 +285,7 @@ function floodRegion(p){
     if(it.kind==='paint')continue;
     x.globalCompositeOperation=it.kind==='erase'?'destination-out':'source-over';
     const P=path2d(it);
-    if(it.pts.length===1)x.fill(P);else{x.lineWidth=Math.max(1.5,it.size);x.stroke(P)}
+    if(it.pts&&it.pts.length===1)x.fill(P);else{x.lineWidth=Math.max(1.5,it.size||1);x.stroke(P)}
   }
   const data=x.getImageData(0,0,w,h).data,wall=new Uint8Array(n);
   for(let i=0;i<n;i++)wall[i]=data[i*4+3]>60;
@@ -354,6 +365,7 @@ oc.addEventListener('pointerdown',e=>{
   if(e.button>0)return;
   oc.setPointerCapture(e.pointerId);
   const p=pos(e),u=un(p),t=S.tool;
+  if(t==='builder'){sbRefresh();SB.mode=Pathfinder.modeOf(e);const i=sbAt(u);SB.chosen=new Set(i>=0?[i]:[]);drag={mode:'build',last:u};render();return}
   if(t==='select'||t==='direct'){
     if(t==='direct'){
       const a=anchorAt(p,[...items.filter(i=>sel.has(i.id)),...items].filter(i=>i.kind!=='erase'));
@@ -383,12 +395,18 @@ oc.addEventListener('pointerdown',e=>{
   }
   if(t==='scissors'){const h=hit(p);if(h&&h.edge)split(h);return}
   if(t==='erase'){drag={mode:'erase',done:false};eraseAt(p);return}
-  if(t==='pipette'){const h=hit(p);if(h){S.color=h.it.kind==='paint'?h.it.fill:h.it.color;if(h.it.size)S.size=h.it.size;syncProps();save();toast('Couleur et épaisseur reprises')}return}
+  if(t==='pipette'){const h=hit(p);if(h){S.color=h.it.kind==='paint'?h.it.fill:(h.it.color||h.it.fill);if(h.it.size)S.size=h.it.size;syncProps();save();toast('Couleur et épaisseur reprises')}return}
   if(t==='fill'){livePaint(p,e.altKey);return}
 });
 oc.addEventListener('pointermove',e=>{
   if(pan){panBy(e.clientX-pan.x,e.clientY-pan.y);pan={x:e.clientX,y:e.clientY};return}
   const p=pos(e),u=un(p);
+  if(S.tool==='builder'){const b=oc.getBoundingClientRect();SB.mouse=[e.clientX-b.left,e.clientY-b.top];SB.mode=Pathfinder.modeOf(e)}
+  if(drag&&drag.mode==='build'){ // on ramasse toutes les zones traversées (avec des pas intermédiaires)
+    const a=drag.last,n=Math.max(1,Math.ceil(Math.hypot(u[0]-a[0],u[1]-a[1])*S.cell*Z/4));
+    for(let k=1;k<=n;k++){const i=sbAt([a[0]+(u[0]-a[0])*k/n,a[1]+(u[1]-a[1])*k/n]);if(i>=0)SB.chosen.add(i)}
+    drag.last=u;overlay();return;
+  }
   if(drag){
     if(drag.mode==='move'){
       let du=[u[0]-drag.start[0],u[1]-drag.start[1]];
@@ -410,6 +428,7 @@ oc.addEventListener('pointermove',e=>{
   if(cur&&S.tool==='pen'){const l=px(cur.pts.at(-1));if(Math.hypot(l[0]-p[0],l[1]-p[1])<2)return;cur.pts.push(u);render();return}
   if(cur&&S.tool==='line'){cur.pts[1]=snapU(u);render();return}
   if(poly){poly.pts[poly.pts.length-1]=snapU(u);render();return}
+  if(S.tool==='builder'){sbRefresh();SB.hover=sbAt(u);overlay();return}
   // survol
   const h=['select','direct','scissors','pipette','fill','erase'].includes(S.tool)?hit(p):null;
   if(h&&S.tool==='scissors'&&h.edge)h.cut=cutPoint(h);
@@ -417,6 +436,7 @@ oc.addEventListener('pointermove',e=>{
 });
 function endPointer(){
   if(pan){pan=null;delete oc.dataset.pan;return}
+  if(drag&&drag.mode==='build'){drag=null;sbApply();return}
   if(drag&&(drag.mode==='rect'||drag.mode==='ellipse')){
     const[a,b]=bbox([cur]);
     if(b[0]-a[0]>2&&b[1]-a[1]>2){commit();items.push(cur);save()}
@@ -431,7 +451,10 @@ function endPointer(){
   drag=null;render();
 }
 oc.addEventListener('pointerup',endPointer);oc.addEventListener('pointercancel',endPointer);
-oc.addEventListener('pointerleave',()=>{if(!drag){hover=null;overlay()}});
+oc.addEventListener('pointerleave',()=>{if(!drag){hover=null;SB.mouse=null;SB.hover=-1;overlay()}});
+oc.addEventListener('contextmenu',e=>{if(S.tool==='builder')e.preventDefault()}); // Ctrl+clic sur Mac
+// le badge suit les touches même sans bouger la souris
+for(const ev of['keydown','keyup'])document.addEventListener(ev,e=>{if(S.tool==='builder'&&['Control','Alt','Meta','Shift'].includes(e.key)){SB.mode=Pathfinder.modeOf(e);if(e.key==='Alt')e.preventDefault();overlay()}});
 oc.addEventListener('dblclick',()=>{if(poly){poly.pts.pop();finishPoly(false)}});
 function finishPoly(closed){
   if(!poly)return;
@@ -446,6 +469,46 @@ function eraseAt(p){
   items=items.filter(i=>i!==h.it);sel.delete(h.it.id);save();render();
 }
 
+// --- Pathfinder : réunion, soustraction, intersection, exclusion, diviser
+// formes acceptées : tracés fermés (rectangle, ellipse, plume fermée), zones peintes, résultats du Pathfinder
+const ringsOf=it=>it.polys?it.polys:it.kind==='path'&&it.closed&&it.pts.length>=3?[it.pts]:null;
+const pfShapes=()=>items.filter(it=>sel.has(it.id)&&ringsOf(it));
+// --- Concepteur de forme (Maj+M) : cliquer / glisser sur les zones délimitées par les formes
+// sans touche ou Maj : « + » réunit les zones ; Ctrl ou Alt : « − » les retire
+const SB={key:'',pieces:[],hover:-1,chosen:null,mode:'plus',list:[]};
+function sbList(){ // formes concernées : la sélection, ou toutes les formes fermées si moins de 2 sont sélectionnées
+  let l=items.filter(it=>sel.has(it.id)&&ringsOf(it));if(l.length<2)l=items.filter(it=>ringsOf(it));return l;
+}
+function sbRefresh(){
+  const l=sbList(),key=JSON.stringify(l.map(it=>[it.id,ringsOf(it)]));
+  if(key===SB.key)return;SB.key=key;SB.list=l;SB.hover=-1;
+  try{SB.pieces=l.length?Pathfinder.run('divide',l.map(ringsOf)):[]}catch(e){SB.pieces=[]}
+}
+const sbAt=u=>SB.pieces.findIndex(pc=>Pathfinder.inside(pc.rings,u));
+function sbApply(){
+  const idx=[...SB.chosen];SB.chosen=null;if(!idx.length)return;
+  const list=SB.list,first=SB.pieces[idx[0]];
+  let res;try{res=Pathfinder.build(list.map(ringsOf),idx.map(i=>SB.pieces[i].rings),SB.mode,first.src)}catch(e){toast('Calcul impossible sur ces formes');return}
+  commit();
+  const at=items.indexOf(list[0]),style=it=>it.kind==='paint'?{color:null,size:S.size,fill:it.fill}:{color:it.color,size:it.size,fill:it.fill||null};
+  const made=res.map(r=>({id:nid++,kind:'shape',polys:r.rings,...style(list[r.src])}));
+  items=items.filter(it=>!list.includes(it));items.splice(Math.min(at,items.length),0,...made);
+  sel=new Set(made.map(m=>m.id));SB.key='';save();render();
+  toast(SB.mode==='plus'?(idx.length>1?idx.length+' zones réunies':'Zone séparée'):(idx.length>1?idx.length+' zones retirées':'Zone retirée'));
+}
+function sbDraw(){ // zones survolées / choisies, et badge + ou − près du curseur
+  if(S.tool!=='builder')return;sbRefresh();
+  const q=1/Z;
+  SB.pieces.forEach((pc,i)=>{
+    const on=SB.chosen&&SB.chosen.has(i),hov=i===SB.hover&&!SB.chosen;if(!on&&!hov)return;
+    const P=new Path2D();for(const r of pc.rings){r.forEach((a,k)=>{const[x,y]=px(a);k?P.lineTo(x,y):P.moveTo(x,y)});P.closePath()}
+    o.save();o.fillStyle=SB.mode==='minus'?'rgba(214,69,61,.28)':'rgba(47,111,214,.25)';o.fill(P,'evenodd');
+    o.setLineDash([4*q,3*q]);o.strokeStyle=SB.mode==='minus'?'#d6453d':SEL;o.lineWidth=1.5*q;o.stroke(P);o.restore();
+  });
+  if(SB.mouse)Pathfinder.badge(o,SB.mouse[0],SB.mouse[1],SB.mode);
+}
+
+
 // --- boîte à outils
 const HINTS={
   select:'Sélection : cliquez un élément, Maj+clic pour en ajouter, glissez dans le vide pour encadrer. Flèches pour déplacer, Suppr pour effacer.',
@@ -459,13 +522,15 @@ const HINTS={
   scissors:'Ciseaux : cliquez sur un trait à l’endroit où le couper. Le point bleu montre la coupe.',
   erase:'Gomme : cliquez ou passez sur les éléments à supprimer.',
   pipette:'Pipette : cliquez un élément pour reprendre sa couleur et son épaisseur.',
+  builder:'Concepteur de forme : cliquez ou glissez sur les zones. Sans touche (ou Maj) : « + » réunit les zones ; avec Ctrl ou Alt : « − » les retire. Agit sur la sélection, ou sur toutes les formes fermées.',
   fill:'Pot de peinture : cliquez dans une zone fermée par des traits, même formée par plusieurs formes. Alt+clic retire la peinture. Sur un trait, change sa couleur.'
 };
 const toolBtns=[...document.querySelectorAll('#tools [data-t]')];
 function setTool(t){
   if(poly)finishPoly(false);
   S.tool=t;oc.dataset.t=t;hover=null;
-  if(t!=='select'&&t!=='direct')sel.clear(); // la sélection n'a de sens qu'avec les outils de sélection
+  if(t!=='select'&&t!=='direct'&&t!=='builder')sel.clear(); // la sélection sert aussi au concepteur de forme
+  SB.key='';SB.chosen=null;
   toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
   $('hint').textContent=HINTS[t]||'';save();render();
 }
@@ -497,6 +562,7 @@ document.addEventListener('keydown',e=>{
   if((e.key==='Delete'||e.key==='Backspace')&&sel.size){e.preventDefault();removeSel();return}
   if(e.key.startsWith('Arrow')&&sel.size){e.preventDefault();commit();moveSel(stepVec(e.key));save();render();return}
   if(e.shiftKey&&k==='e'){setTool('erase');return}
+  if(e.shiftKey&&k==='m'){setTool('builder');return}
   if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
 });
 
