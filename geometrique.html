@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dessin géométrique</title>
-<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, et on mesure ou trace des angles. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Ressemble à GeoGebra ou à une trousse de géométrie.">
+<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, on mesure ou trace des angles, et le Pathfinder réunit, soustrait, intersecte ou divise les formes. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Ressemble à GeoGebra ou à une trousse de géométrie.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -88,6 +88,8 @@
   </div>
 </dialog>
 
+<script src="polygon-clipping.min.js"></script>
+<script src="pathfinder.js"></script>
 <script src="geo.js"></script>
 </body>
 </html>
