@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dessin géométrique</title>
+<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, on mesure ou trace des angles, et le Pathfinder réunit, soustrait, intersecte ou divise les formes. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Ressemble à GeoGebra ou à une trousse de géométrie.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="geo.css">
+</head>
+<body>
+<header>
+  <h1><a href="index.html" class="home" title="Retour à l’accueil">Géométrie<span>.</span></a></h1>
+  <button class="ib fmtb" id="fmtBtn" title="Format de la toile">A4 · portrait</button>
+
+  <div class="grp" role="group" aria-label="Affichage">
+    <label class="chk" title="Accrocher les outils et les instruments aux points, intersections, segments, droites et cercles (maintenir Alt pour le couper un instant)"><input type="checkbox" id="magnet" checked>Aimanter</label>
+    <label class="chk" title="Afficher les axes X (vert) et Y (rouge)"><input type="checkbox" id="axes">Axes</label>
+    <label class="chk" title="Afficher la longueur des segments"><input type="checkbox" id="showLen">Longueurs</label>
+    <label class="chk" title="Afficher le nom des points"><input type="checkbox" id="showNames">Noms</label>
+    <div class="seg" id="unit" role="group" aria-label="Unité des mesures">
+      <button data-v="cm" aria-pressed="true" title="Mesures en centimètres">cm</button>
+      <button data-v="mm" aria-pressed="false" title="Mesures en millimètres">mm</button>
+    </div>
+    <label class="pick" title="Couleur de la feuille">Fond<input type="color" id="bgCol"></label>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="grp" role="group" aria-label="Couleur et trait">
+    <div class="grp" id="pal"></div>
+    <input type="color" id="custom" value="#7a4cc2" aria-label="Autre couleur" title="Autre couleur">
+    <label class="pick" title="Épaisseur du trait">Épaisseur<input type="range" id="size" min="1" max="8" value="2"><output id="sizeVal">2 px</output></label>
+    <div class="seg" id="dash" role="group" aria-label="Trait de l’outil choisi">
+      <button data-v="0" aria-pressed="true" title="Trait plein pour cet outil">Plein</button>
+      <button data-v="1" aria-pressed="false" title="Trait de construction en pointillés pour cet outil">Construction</button>
+    </div>
+  </div>
+
+  <div class="grp">
+    <button class="ib" id="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4L2 8l4 4M2 8h9a5 5 0 010 10"/></svg></button>
+    <button class="ib" id="redo" title="Rétablir (Ctrl+Maj+Z)" aria-label="Rétablir"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 4l4 4-4 4M16 8H7a5 5 0 000 10"/></svg></button>
+    <button class="ib olb" id="outline" title="Contours seulement : tracés en 1 px, sans remplissage (Ctrl+Y)" aria-pressed="false"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 9s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="9" cy="9" r="2.4"/></svg>Contours</button>
+    <button class="ib" id="clear" title="Tout effacer">Effacer</button>
+    <button class="ib" id="copy" title="Copier la figure comme image">Copier l'image</button>
+  </div>
+</header>
+
+<main>
+  <aside class="tools geo" id="tools" aria-label="Boîte à outils">
+    <span class="tcap">Construire</span>
+    <div class="tgrid" id="toolGrid"></div>
+    <button class="tdel" id="del" title="Supprimer la sélection (Suppr)"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M5 5l1 10h6l1-10"/></svg>Supprimer</button>
+    <span class="tcap">Instruments</span>
+    <div class="tgrid" id="instGrid"></div>
+  </aside>
+  <div class="wrap" id="wrap">
+    <div class="sheet" id="sheet"><canvas id="cv"></canvas></div>
+    <div class="pop" id="pop" hidden></div>
+    <p class="hint" id="hint"></p>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button id="zoomOut" title="Zoom arrière (Ctrl+−)" aria-label="Zoom arrière">−</button>
+      <button id="zoomVal" title="Taille réelle (Ctrl+1)">100 %</button>
+      <button id="zoomIn" title="Zoom avant (Ctrl++)" aria-label="Zoom avant">+</button>
+      <button id="zoomFit" title="Ajuster à la fenêtre (Ctrl+0)">Ajuster</button>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+  </div>
+</main>
+
+<dialog id="fmtDlg" aria-labelledby="fmtTitle">
+  <h2 id="fmtTitle">Format de la feuille</h2>
+  <div class="fmts" role="group" aria-label="Format">
+    <button class="fmt" data-f="A4"><i></i><b>A4</b><small>210 × 297 mm</small></button>
+    <button class="fmt" data-f="A3"><i></i><b>A3</b><small>297 × 420 mm</small></button>
+    <button class="fmt" data-f="carre"><i></i><b>Carré</b><small>265 × 265 mm</small></button>
+    <button class="fmt" data-f="infini"><i></i><b>Infinie</b><small>sans bords</small></button>
+  </div>
+  <div class="seg orient" role="group" aria-label="Orientation">
+    <button data-o="portrait">Portrait</button>
+    <button data-o="paysage">Paysage</button>
+  </div>
+  <label class="chk" id="keepRow"><input type="checkbox" id="keep" checked>Garder la figure actuelle</label>
+  <div class="dlgBtns">
+    <button class="ib" id="fmtCancel">Annuler</button>
+    <button class="ib ok" id="fmtOk">Créer la feuille</button>
+  </div>
+</dialog>
+
+<script src="polygon-clipping.min.js"></script>
+<script src="pathfinder.js"></script>
+<script src="geo.js"></script>
+</body>
+</html>
