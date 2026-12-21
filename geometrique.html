@@ -3,73 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier de dessin</title>
-<meta name="claude:search" content="Page d’accueil d’un atelier de dessin dans le navigateur. On y choisit entre deux espaces : le dessin sur quadrillage, à petits carreaux ou isométrique, et le dessin géométrique. Deux grandes cartes illustrées, comme deux feuilles posées sur un bureau, mènent chacune à sa page.">
+<title>Dessin géométrique</title>
+<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, et on mesure ou trace des angles. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Ressemble à GeoGebra ou à une trousse de géométrie.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="accueil.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="geo.css">
 </head>
 <body>
-<main class="home">
-  <h1>Atelier de dessin<span>.</span></h1>
-  <p class="lead">Choisissez votre feuille.</p>
+<header>
+  <h1><a href="index.html" class="home" title="Retour à l’accueil">Géométrie<span>.</span></a></h1>
+  <button class="ib fmtb" id="fmtBtn" title="Format de la toile">A4 · portrait</button>
 
-  <div class="choices">
-    <a class="choice" href="quadrillage.html">
-      <svg viewBox="0 0 400 300" role="img" aria-label="Feuille quadrillée avec un cube isométrique et des formes colorées">
-        <defs>
-          <pattern id="sq" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#0cc0b4" stroke-opacity=".55" stroke-width="1"/></pattern>
-        </defs>
-        <rect width="400" height="300" fill="url(#sq)"/>
-        <!-- rectangles qui se croisent, partie commune peinte -->
-        <rect x="40" y="60" width="120" height="100" fill="#2f6fd6"/>
-        <rect x="100" y="110" width="60" height="50" fill="#e8a21a"/>
-        <rect x="40" y="60" width="120" height="100" fill="none" stroke="#1d2433" stroke-width="3"/>
-        <rect x="100" y="110" width="120" height="100" fill="none" stroke="#1d2433" stroke-width="3"/>
-        <!-- cube isométrique -->
-        <g stroke="#1d2433" stroke-width="3" stroke-linejoin="round">
-          <path d="M300 70l52 30v60l-52 30-52-30v-60z" fill="#fffad8"/>
-          <path d="M300 130l52-30v60l-52 30z" fill="#d6453d"/>
-          <path d="M300 130l-52-30v60l52 30z" fill="#f08a80"/>
-          <path d="M248 100l52-30 52 30-52 30z" fill="#fff"/>
-        </g>
-        <!-- trait en cours avec nœuds -->
-        <path d="M60 250L180 250L240 230" fill="none" stroke="#1d2433" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        <g fill="#fff" stroke="#2f6fd6" stroke-width="1.5"><rect x="56" y="246" width="8" height="8"/><rect x="176" y="246" width="8" height="8"/><rect x="236" y="226" width="8" height="8"/></g>
-      </svg>
-      <div class="txt">
-        <h2>Dessin sur quadrillage</h2>
-        <p>Petits carreaux ou isométrique, traits aimantés à la grille, formes, ciseaux et pot de peinture.</p>
-        <span class="go">Ouvrir →</span>
-      </div>
-    </a>
+  <div class="grp" role="group" aria-label="Affichage">
+    <label class="chk" title="Accrocher les outils et les instruments aux points, intersections, segments, droites et cercles (maintenir Alt pour le couper un instant)"><input type="checkbox" id="magnet" checked>Aimanter</label>
+    <label class="chk" title="Afficher les axes X (vert) et Y (rouge)"><input type="checkbox" id="axes">Axes</label>
+    <label class="chk" title="Afficher la longueur des segments"><input type="checkbox" id="showLen">Longueurs</label>
+    <label class="chk" title="Afficher le nom des points"><input type="checkbox" id="showNames">Noms</label>
+    <div class="seg" id="unit" role="group" aria-label="Unité des mesures">
+      <button data-v="cm" aria-pressed="true" title="Mesures en centimètres">cm</button>
+      <button data-v="mm" aria-pressed="false" title="Mesures en millimètres">mm</button>
+    </div>
+    <label class="pick" title="Couleur de la feuille">Fond<input type="color" id="bgCol"></label>
+  </div>
 
-    <a class="choice" href="geometrique.html">
-      <svg viewBox="0 0 400 300" role="img" aria-label="Construction géométrique au compas : cercles, triangle et arcs">
-        <!-- lignes de construction -->
-        <g fill="none" stroke="#0cc0b4" stroke-width="1.5" stroke-dasharray="5 5">
-          <circle cx="160" cy="170" r="90"/>
-          <circle cx="250" cy="170" r="90"/>
-          <path d="M40 170H370"/>
-        </g>
-        <!-- triangle équilatéral construit -->
-        <path d="M160 170L250 170L205 92z" fill="#e8a21a" fill-opacity=".85" stroke="#1d2433" stroke-width="3" stroke-linejoin="round"/>
-        <!-- cercle inscrit -->
-        <circle cx="205" cy="144" r="26" fill="none" stroke="#d6453d" stroke-width="3"/>
-        <!-- arc d'angle -->
-        <path d="M184 170A24 24 0 0 0 172 149" fill="none" stroke="#2f6fd6" stroke-width="2.5"/>
-        <!-- points -->
-        <g fill="#1d2433"><circle cx="160" cy="170" r="4.5"/><circle cx="250" cy="170" r="4.5"/><circle cx="205" cy="92" r="4.5"/><circle cx="205" cy="248" r="4.5"/></g>
-        <g font-family="Inter,sans-serif" font-size="15" font-weight="600" fill="#1d2433"><text x="138" y="190">A</text><text x="258" y="190">B</text><text x="196" y="80">C</text></g>
-        <path d="M205 92V248" stroke="#1d2433" stroke-width="1.5" stroke-dasharray="2 4"/>
-      </svg>
-      <div class="txt">
-        <h2>Dessin géométrique</h2>
-        <p>Points, droites, cercles, perpendiculaires et angles, avec règle, équerre, rapporteur et compas.</p>
-        <span class="go">Ouvrir →</span>
-      </div>
-    </a>
+  <div class="sep"></div>
+
+  <div class="grp" role="group" aria-label="Couleur et trait">
+    <div class="grp" id="pal"></div>
+    <input type="color" id="custom" value="#7a4cc2" aria-label="Autre couleur" title="Autre couleur">
+    <label class="pick" title="Épaisseur du trait">Épaisseur<input type="range" id="size" min="1" max="8" value="2"><output id="sizeVal">2 px</output></label>
+    <div class="seg" id="dash" role="group" aria-label="Trait de l’outil choisi">
+      <button data-v="0" aria-pressed="true" title="Trait plein pour cet outil">Plein</button>
+      <button data-v="1" aria-pressed="false" title="Trait de construction en pointillés pour cet outil">Construction</button>
+    </div>
+  </div>
+
+  <div class="grp">
+    <button class="ib" id="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4L2 8l4 4M2 8h9a5 5 0 010 10"/></svg></button>
+    <button class="ib" id="redo" title="Rétablir (Ctrl+Y)" aria-label="Rétablir"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 4l4 4-4 4M16 8H7a5 5 0 000 10"/></svg></button>
+    <button class="ib" id="clear" title="Tout effacer">Effacer</button>
+    <button class="ib" id="copy" title="Copier la figure comme image">Copier l'image</button>
+  </div>
+</header>
+
+<main>
+  <aside class="tools geo" id="tools" aria-label="Boîte à outils">
+    <span class="tcap">Construire</span>
+    <div class="tgrid" id="toolGrid"></div>
+    <button class="tdel" id="del" title="Supprimer la sélection (Suppr)"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M5 5l1 10h6l1-10"/></svg>Supprimer</button>
+    <span class="tcap">Instruments</span>
+    <div class="tgrid" id="instGrid"></div>
+  </aside>
+  <div class="wrap" id="wrap">
+    <div class="sheet" id="sheet"><canvas id="cv"></canvas></div>
+    <div class="pop" id="pop" hidden></div>
+    <p class="hint" id="hint"></p>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button id="zoomOut" title="Zoom arrière (Ctrl+−)" aria-label="Zoom arrière">−</button>
+      <button id="zoomVal" title="Taille réelle (Ctrl+1)">100 %</button>
+      <button id="zoomIn" title="Zoom avant (Ctrl++)" aria-label="Zoom avant">+</button>
+      <button id="zoomFit" title="Ajuster à la fenêtre (Ctrl+0)">Ajuster</button>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
   </div>
 </main>
+
+<dialog id="fmtDlg" aria-labelledby="fmtTitle">
+  <h2 id="fmtTitle">Format de la feuille</h2>
+  <div class="fmts" role="group" aria-label="Format">
+    <button class="fmt" data-f="A4"><i></i><b>A4</b><small>210 × 297 mm</small></button>
+    <button class="fmt" data-f="A3"><i></i><b>A3</b><small>297 × 420 mm</small></button>
+    <button class="fmt" data-f="carre"><i></i><b>Carré</b><small>265 × 265 mm</small></button>
+    <button class="fmt" data-f="infini"><i></i><b>Infinie</b><small>sans bords</small></button>
+  </div>
+  <div class="seg orient" role="group" aria-label="Orientation">
+    <button data-o="portrait">Portrait</button>
+    <button data-o="paysage">Paysage</button>
+  </div>
+  <label class="chk" id="keepRow"><input type="checkbox" id="keep" checked>Garder la figure actuelle</label>
+  <div class="dlgBtns">
+    <button class="ib" id="fmtCancel">Annuler</button>
+    <button class="ib ok" id="fmtOk">Créer la feuille</button>
+  </div>
+</dialog>
+
+<script src="geo.js"></script>
 </body>
 </html>
