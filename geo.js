@@ -300,7 +300,9 @@ function rotKnob(x,p){
    Rendu
    ============================================================ */
 const view=(x,K=dpr)=>x.setTransform(K*Z,0,0,K*Z,K*OX,K*OY);
+let outlineNow=false; // mode Contours (Ctrl+Y) : traits de 1 px à l'écran, sans remplissage ni pointillés
 function strokeStyle(x,o,hl){
+  if(outlineNow){x.strokeStyle=hl?SEL:'#1d2433';x.lineWidth=(hl?2:1)/Z;x.setLineDash([]);return}
   x.strokeStyle=hl?SEL:o.color;x.lineWidth=hl?o.size+2/Z:o.size;
   x.setLineDash(o.dash?[6,5]:[]);
 }
@@ -312,7 +314,7 @@ function drawObj(x,o,g,hl){
   }else if(g.ci){
     strokeStyle(x,o,hl);x.beginPath();
     if(g.arc)x.arc(g.c[0],g.c[1],g.r,g.arc[0],g.arc[1],g.arc[2]);else x.arc(g.c[0],g.c[1],g.r,0,TAU);x.stroke();
-  }else if(g.shape){const P=paintPath(g);if(o.fill){x.fillStyle=o.fill;x.fill(P,'evenodd')}if(o.color||hl){strokeStyle(x,{...o,color:o.color||o.fill},hl);x.stroke(P)}
+  }else if(g.shape){const P=paintPath(g);if(o.fill&&!outlineNow){x.fillStyle=o.fill;x.fill(P,'evenodd')}if(outlineNow){strokeStyle(x,o,hl);x.stroke(P);return}if(o.color||hl){strokeStyle(x,{...o,color:o.color||o.fill},hl);x.stroke(P)}
   }else if(g.co){drawCote(x,g,hl?SEL:o.color);
   }else if(g.an){
     x.setLineDash([]);x.strokeStyle=hl?SEL:o.color;x.lineWidth=1.4;
@@ -362,7 +364,7 @@ function drawPoint(x,o,g,hl){
   if(S.showNames&&o.name){x.save();x.font=`600 ${15*u}px Inter,sans-serif`;x.textBaseline='bottom';x.lineWidth=3*u;x.strokeStyle='rgba(255,255,255,.9)';x.strokeText(o.name,q[0]+6*u,q[1]-4*u);x.fillStyle=hl?SEL:o.color;x.fillText(o.name,q[0]+6*u,q[1]-4*u);x.restore()}
 }
 function drawFigure(x,overlay){
-  for(const o of objs){const g=G.get(o.id);if(g&&g.paint){x.save();x.fillStyle=o.fill;x.fill(paintPath(g),'evenodd');
+  for(const o of objs){const g=G.get(o.id);if(g&&g.paint){x.save();if(outlineNow){x.strokeStyle='#1d2433';x.lineWidth=1/Z;x.setLineDash([2/Z,2/Z]);x.stroke(paintPath(g));x.restore();continue}x.fillStyle=o.fill;x.fill(paintPath(g),'evenodd');
     if(overlay&&(sel.has(o.id)||o.id===hoverObj)){x.setLineDash([]);x.strokeStyle=SEL;x.lineWidth=2/Z;x.stroke(paintPath(g))}x.restore()}}
   // cadre pointillé autour des groupes sélectionnés
   if(overlay){const gs=new Set(objs.filter(o=>sel.has(o.id)&&o.grp!=null).map(o=>o.grp));
@@ -380,7 +382,7 @@ function render(){
   else{c.save();c.shadowColor='rgba(20,30,60,.28)';c.shadowBlur=24*dpr;c.shadowOffsetY=8*dpr;c.fillStyle=S.bg||BG_DEFAULT;c.fillRect(0,0,W,H);c.restore()}
   c.save();if(!isInf()){c.beginPath();c.rect(0,0,W,H);c.clip()}c.lineCap='round';c.lineJoin='round';
   if(S.axes)drawAxes(c,vr);
-  drawFigure(c,true);
+  outlineNow=!!S.outline;drawFigure(c,true);outlineNow=false;
   sbDraw();
   preview();
   c.restore();
@@ -718,6 +720,15 @@ function freezeDeps(id,newLine){
 function sweepOf(g){ // départ et sens de parcours d'un arc
   const[a0,a1,ccw]=g.arc;return{a0,sw:ccw?-mod(a0-a1,TAU):mod(a1-a0,TAU)};
 }
+// point où les ciseaux couperont : intersection ou point proche (aimant), sinon le point le plus proche sur le tracé
+function cutPreview(q){
+  const h=hitObj(q,(o,g)=>(g.ln&&o.t==='seg')||!!g.ci);if(!h)return null;
+  const s=snapAt(q,{pointsOnly:true});
+  if(s.type!=='free'&&distTo(h.g,[s.x,s.y])<1)return{id:h.o.id,x:s.x,y:s.y};
+  const g=h.g;let p;
+  if(g.ln)p=add(g.p,mul(g.d,Math.max(0,Math.min(g.t1,dot(sub(q,g.p),g.d)))));else{const t=ang(sub(q,g.c));p=add(g.c,[g.r*Math.cos(t),g.r*Math.sin(t)])}
+  return{id:h.o.id,x:p[0],y:p[1]};
+}
 function cutAt(q){
   const h=hitObj(q,(o,g)=>(g.ln&&o.t==='seg')||!!g.ci);
   if(!h){toast('Cliquez sur un segment, un cercle ou un arc');return}
@@ -934,6 +945,7 @@ cv.addEventListener('pointermove',e=>{
     drag.last=q;render();return;
   }
   if(S.tool==='builder'){sbRefresh();SB.hover=sbAt(q);snapNow=null;render();return}
+  if(S.tool==='scissors'){const p=cutPreview(q);hoverObj=p?p.id:null;snapNow=p?{type:'int',x:p.x,y:p.y}:null;render();return}
   if(drag){moveDrag(q,e);render();return}
   const ih=instHit(q);
   cv.dataset.over=ih?(ih.part==='body'?(passThrough(q)?'':'inst'):ih.part==='rot'||ih.part==='knob'?'rot':'tip'):'';
@@ -1141,7 +1153,7 @@ document.addEventListener('keydown',e=>{
     else if(k==='0'){e.preventDefault();fit()}else if(k==='1'){e.preventDefault();zoomAt(1)}
     else if(k==='a'){e.preventDefault();setTool('move');sel=new Set(objs.map(o=>o.id));render()}
     else if(k==='g'){e.preventDefault();glue()}
-    else if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoF()}
+    else if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}else if(k==='z'&&e.shiftKey){e.preventDefault();redoF()}else if(k==='y'){e.preventDefault();toggleOutline()}
     return;
   }
   if(e.key===' '){e.preventDefault();if(!space){space=true;cv.dataset.space='1'}return}
@@ -1184,6 +1196,8 @@ $('showLen').onchange=e=>{S.showLen=e.target.checked;save();render()};
 $('showNames').onchange=e=>{S.showNames=e.target.checked;save();render()};
 $('bgCol').oninput=e=>{S.bg=e.target.value;save();render()};
 $('undo').onclick=undo;$('redo').onclick=redoF;$('del').onclick=deleteSel;
+function toggleOutline(){S.outline=!S.outline;$('outline').setAttribute('aria-pressed',!!S.outline);save();render();toast(S.outline?'Contours seulement (Ctrl+Y pour revenir)':'Aperçu normal')}
+$('outline').onclick=toggleOutline;$('outline').setAttribute('aria-pressed',!!S.outline);
 $('clear').onclick=()=>{if(!objs.length)return;commit();objs=[];pending=[];sel.clear();save();render();toast('Feuille effacée — Ctrl+Z pour annuler')};
 
 $('copy').onclick=async()=>{
