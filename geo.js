@@ -78,6 +78,7 @@ function geom(o){
     case'arcfix':{if(o.sw!=null)return{ci:1,c:[o.cx,o.cy],r:o.r,arc:Math.abs(o.sw)>=TAU-1e-9?null:[o.a0,o.a0+o.sw,o.sw<0]};
       return{ci:1,c:[o.cx,o.cy],r:o.r,arc:o.full?null:[o.a0,o.a1,o.ccw]}}
     case'paint':return{paint:1,polys:o.polys,fill:o.fill};
+    case'shape':return{shape:1,polys:o.polys,fill:o.fill}; // forme issue du Pathfinder
     case'cote':{const a=P(o.a),b=P(o.b);if(!a||!b||len(sub(b,a))<1e-9)return null;return{co:1,A:a,B:b,n:perp(norm(sub(b,a))),off:o.off}}
     case'coter':{const g=G.get(o.o);if(!g||!g.ci)return null;return{co:1,radial:1,c:g.c,r:g.r,ang:o.ang}}
     case'ang':{const a=P(o.a),v=P(o.v),b=P(o.b);if(!a||!v||!b)return null;
@@ -119,6 +120,8 @@ function distTo(g,q){ // distance d'un point à un objet
   if(g.an){const R=ANG_R,v=sub(q,g.v),t=ang(v);return onArc(t,[g.a0,g.a1,g.ccw])?Math.abs(len(v)-R):1e9}
   if(g.co){const[a,b]=coteEnds(g);return segProj(q,a,b).d}
   if(g.paint)return hitCtx.isPointInPath(paintPath(g),q[0],q[1],'evenodd')?tolPx()*.95:1e9; // les traits proches passent avant
+  if(g.shape){let d=1e9;for(const r of g.polys)for(let i=0;i<r.length;i++)d=Math.min(d,segProj(q,r[i],r[(i+1)%r.length]).d);
+    if(g.fill&&hitCtx.isPointInPath(paintPath(g),q[0],q[1],'evenodd'))d=Math.min(d,tolPx()*.95);return d}
   return 1e9;
 }
 const ANG_R=22;
@@ -309,6 +312,7 @@ function drawObj(x,o,g,hl){
   }else if(g.ci){
     strokeStyle(x,o,hl);x.beginPath();
     if(g.arc)x.arc(g.c[0],g.c[1],g.r,g.arc[0],g.arc[1],g.arc[2]);else x.arc(g.c[0],g.c[1],g.r,0,TAU);x.stroke();
+  }else if(g.shape){const P=paintPath(g);if(o.fill){x.fillStyle=o.fill;x.fill(P,'evenodd')}if(o.color||hl){strokeStyle(x,{...o,color:o.color||o.fill},hl);x.stroke(P)}
   }else if(g.co){drawCote(x,g,hl?SEL:o.color);
   }else if(g.an){
     x.setLineDash([]);x.strokeStyle=hl?SEL:o.color;x.lineWidth=1.4;
@@ -377,6 +381,7 @@ function render(){
   c.save();if(!isInf()){c.beginPath();c.rect(0,0,W,H);c.clip()}c.lineCap='round';c.lineJoin='round';
   if(S.axes)drawAxes(c,vr);
   drawFigure(c,true);
+  sbDraw();
   preview();
   c.restore();
   // instruments par-dessus la feuille
@@ -390,6 +395,7 @@ function render(){
   // repère d'accroche
   if(snapNow&&snapNow.type!=='free'||snapNow&&snapNow.edge){c.setLineDash([]);c.strokeStyle=SEL;c.lineWidth=1.5/Z;c.beginPath();c.arc(snapNow.x,snapNow.y,7/Z,0,TAU);c.stroke()}
   liveMeasure();
+  if(S.tool==='builder'&&SB.mouse)Pathfinder.badge(c,SB.mouse[0],SB.mouse[1],SB.mode);
   $('undo').disabled=!past.length;$('redo').disabled=!future.length;$('del').disabled=!sel.size;
 }
 // --- mesure en direct : toujours lisible à côté de la souris, quel que soit le zoom
@@ -480,7 +486,7 @@ const TOOLS=[
   {t:'mid',n:'Milieu',k:'M',h:'Milieu : cliquez un segment, ou deux points.',i:'<path d="M2 13L16 5"/><path d="M7 7l4 4M11 7l-4 4" stroke-width="1.3"/>'},
   {t:'perp',n:'Perpendiculaire (équerre)',k:'E',h:'Perpendiculaire : cliquez une droite (ou un segment), puis le point par lequel elle passe.',i:'<path d="M2 15h14M7 15V2"/><path d="M7 11h4v4" stroke-width="1.2"/>'},
   {t:'par',n:'Parallèle',k:'L',h:'Parallèle : cliquez une droite (ou un segment), puis le point par lequel elle passe.',i:'<path d="M2 12L12 2M6 16L16 6"/>'},
-  {t:'medi',n:'Médiatrice',k:'Maj+M',h:'Médiatrice : cliquez un segment, ou deux points.',i:'<path d="M2 12h14"/><path d="M9 2v14" stroke-dasharray="2 2"/><path d="M5 10.5v3M13 10.5v3" stroke-width="1.2"/>'},
+  {t:'medi',n:'Médiatrice',k:'N',h:'Médiatrice : cliquez un segment, ou deux points.',i:'<path d="M2 12h14"/><path d="M9 2v14" stroke-dasharray="2 2"/><path d="M5 10.5v3M13 10.5v3" stroke-width="1.2"/>'},
   {t:'bis',n:'Bissectrice',k:'B',h:'Bissectrice : cliquez un point du premier côté, le sommet, puis un point du second côté.',i:'<path d="M2 15h15M2 15L12 3"/><path d="M2 15l14-6" stroke-dasharray="2 2"/>'},
   {t:'circle',n:'Cercle (compas)',k:'C',h:'Cercle : cliquez le centre, puis un point du cercle. Le rayon s’affiche pendant le tracé.',i:'<circle cx="9" cy="9" r="6.5"/><circle cx="9" cy="9" r="1" fill="currentColor"/>'},
   {t:'report',n:'Report de longueur (compas)',k:'K',h:'Report de longueur : cliquez un segment (ou deux points) pour prendre l’écartement, puis le centre du cercle.',i:'<circle cx="11" cy="10" r="5.5"/><path d="M1.5 3h6" /><path d="M1.5 1.8v2.4M7.5 1.8v2.4" stroke-width="1.2"/>'},
@@ -489,6 +495,7 @@ const TOOLS=[
   {t:'cote',n:'Cotation',k:'Q',h:'Cotation : cliquez un segment, deux points ou un cercle, puis déplacez la souris pour placer la cote et cliquez.',i:'<path d="M3 13h12"/><path d="M3 10v6M15 10v6" stroke-width="1.1"/><path d="M5.5 11.4L3.4 13l2.1 1.6M12.5 11.4l2.1 1.6-2.1 1.6" stroke-width="1.1"/><path d="M6 6.5h6" stroke-width="2.4"/>'},
   {t:'angleval',n:'Angle de mesure donnée',k:'T',h:'Angle donné : cliquez un point du premier côté, puis le sommet, et entrez la mesure.',i:'<path d="M2 15h14M2 15L11 3"/><text x="10" y="13" font-size="7" fill="currentColor" stroke="none">°</text>'},
   {t:'scissors',n:'Ciseaux',k:'X',h:'Ciseaux : cliquez sur un segment pour le couper en deux à cet endroit. Un cercle s’ouvre à la 1re coupe et se sépare à la 2e.',i:'<circle cx="5" cy="13.5" r="2.3"/><circle cx="13" cy="13.5" r="2.3"/><path d="M6.6 11.8L13 2.5M11.4 11.8L5 2.5"/>'},
+  {t:'builder',n:'Concepteur de forme — glisser pour réunir (+), Ctrl ou Alt pour retirer (−)',k:'Maj+M',h:'Concepteur de forme : cliquez ou glissez sur les zones. Sans touche (ou Maj) : « + » réunit ; avec Ctrl ou Alt : « − » retire. Agit sur la sélection, ou sur toute la figure.',i:'<path d="M2 3h8v8H2z"/><path d="M6 7h9v8H6z"/><path d="M6 7h4v4H6z" fill="currentColor"/><path d="M13 1.5v4M11 3.5h4" stroke-width="1.6"/>'},
   {t:'glue',n:'Colle — grouper / dégrouper la sélection',k:'Ctrl+G',h:'',i:'<path d="M7 7h4l1 9H6z"/><path d="M8 7V4.5a1 1 0 012 0V7"/><path d="M9 2v.5" stroke-width="2"/>'},
   {t:'fill',n:'Remplissage',k:'F',h:'Remplissage : cliquez dans une zone fermée par des traits, même formée par plusieurs éléments. Alt+clic retire la couleur. La couleur ne suit pas si la figure bouge ensuite.',i:'<path d="M3.5 8.5L9 3l5.5 5.5L9 14z"/><path d="M3.5 8.5h11"/><path d="M15.5 11.5s1.2 1.6 1.2 2.4a1.2 1.2 0 01-2.4 0c0-.8 1.2-2.4 1.2-2.4z" fill="currentColor"/>'},
   {t:'erase',n:'Gomme',k:'Maj+E',h:'Gomme : cliquez ou glissez sur les éléments à effacer (avec ce qui en dépend).',i:'<path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/>'}
@@ -500,7 +507,7 @@ const INSTS=[
   {n:'compass',t:'Compas',i:'<path d="M9 2v3M9 5L4 16M9 5l5 11"/><circle cx="9" cy="5" r="1.4" fill="currentColor"/>'}
 ];
 const svg=d=>`<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-$('toolGrid').innerHTML=TOOLS.map(t=>`<div class="tcell"><button data-t="${t.t}" title="${t.n} (${t.k})" aria-label="${t.n}">${svg(t.i)}</button>${STYLED.includes(t.t)?`<button class="tstyle" data-s="${t.t}" aria-label="Trait de construction pour l’outil ${t.n}"><i></i></button>`:'<span class="tstyle none"></span>'}</div>`).join('');
+$('toolGrid').innerHTML=TOOLS.map(t=>`<div class="tcell"><button data-t="${t.t}" title="${t.n}${t.k?` (${t.k})`:''}" aria-label="${t.n}">${svg(t.i)}</button>${STYLED.includes(t.t)?`<button class="tstyle" data-s="${t.t}" aria-label="Trait de construction pour l’outil ${t.n}"><i></i></button>`:'<span class="tstyle none"></span>'}</div>`).join('');
 $('instGrid').innerHTML=INSTS.map(t=>`<div class="tcell"><button class="inst" data-i="${t.n}" title="${t.t} : afficher ou ranger" aria-label="${t.t}">${svg(t.i)}</button>${t.n==='compass'?`<button class="tstyle" data-s="compass" aria-label="Trait de construction pour le compas"><i></i></button>`:'<span class="tstyle none"></span>'}</div>`).join('');
 function syncStyles(){
   document.querySelectorAll('.tstyle[data-s]').forEach(b=>{const d=dashOf(b.dataset.s);b.setAttribute('aria-pressed',d);b.title=d?'Trait de construction (pointillés) — cliquer pour un trait plein':'Trait plein — cliquer pour un trait de construction (pointillés)'});
@@ -514,8 +521,8 @@ document.querySelectorAll('.tgrid').forEach(g=>g.addEventListener('click',e=>{
 },true));
 const toolBtns=[...document.querySelectorAll('#toolGrid [data-t]')];
 function setTool(t){
-  closePop();pending=[];S.tool=t;cv.dataset.t=t;if(t!=='move')sel.clear();hoverObj=null;
-  toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+  closePop();pending=[];S.tool=t;cv.dataset.t=t;if(t!=='move'&&t!=='builder')sel.clear();hoverObj=null;
+  toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));SB.key='';SB.chosen=null;
   $('hint').textContent=$('hint').title=(TOOLS.find(x=>x.t===t)||{}).h||'';syncStyles();save();render();
 }
 $('toolGrid').addEventListener('click',e=>{const b=e.target.closest('button[data-t]');if(!b)return;if(b.dataset.t==='glue'){glue();return}setTool(b.dataset.t)});
@@ -781,7 +788,7 @@ function floodRegion(q){
   // 1. toutes les lignes et tous les cercles deviennent des murs (traits pleins, même en pointillés)
   const cc=document.createElement('canvas');cc.width=w;cc.height=h;
   const x=cc.getContext('2d',{willReadFrequently:true});x.setTransform(k,0,0,k,-x0*k,-y0*k);x.lineCap='round';x.strokeStyle='#000';
-  for(const o of objs){const g=G.get(o.id);if(!g||!(g.ln||g.ci))continue;x.lineWidth=Math.max(1.5/k,o.size);x.beginPath();
+  for(const o of objs){const g=G.get(o.id);if(g&&g.shape){x.lineWidth=Math.max(1.5/k,o.size);x.stroke(paintPath(g));continue}if(!g||!(g.ln||g.ci))continue;x.lineWidth=Math.max(1.5/k,o.size);x.beginPath();
     if(g.ln){const B=(ww+hh)*2+len(sub(g.p,[x0,y0])),t0=Math.max(g.t0,-B),t1=Math.min(g.t1,B);x.moveTo(...add(g.p,mul(g.d,t0)));x.lineTo(...add(g.p,mul(g.d,t1)))}
     else if(g.arc)x.arc(g.c[0],g.c[1],g.r,g.arc[0],g.arc[1],g.arc[2]);else x.arc(g.c[0],g.c[1],g.r,0,TAU);
     x.stroke()}
@@ -816,6 +823,58 @@ function simplify(ring,eps){
   let far=0,fd=0;ring.forEach((q,i)=>{const dd=len(sub(q,ring[0]));if(dd>fd){fd=dd;far=i}});
   const A=rdp(ring.slice(0,far+1)),B=rdp([...ring.slice(far),ring[0]]);return[...A.slice(0,-1),...B.slice(0,-1)];
 }
+// --- Pathfinder : réunion, soustraction, intersection, exclusion, diviser
+// formes acceptées : cercles entiers, zones remplies, résultats du Pathfinder,
+// et polygones fermés formés par des segments sélectionnés (triangle, carré…)
+function pfInputs(ids=sel){
+  const list=objs.filter(o=>ids.has(o.id)),out=[];
+  for(const o of list){const g=G.get(o.id);if(!g)continue;
+    if(g.ci&&!g.arc)out.push({objs:[o],rings:[Pathfinder.circle(g.c,g.r)],style:o});
+    else if(g.paint)out.push({objs:[o],rings:g.polys,style:{color:null,size:S.size,dash:false,fill:o.fill}});
+    else if(g.shape)out.push({objs:[o],rings:g.polys,style:o});}
+  // segments : chaque boucle fermée (chaque sommet relié à exactement deux segments) devient un polygone
+  const segs=list.filter(o=>o.t==='seg'&&G.get(o.id)),deg=new Map();
+  for(const sg of segs)for(const v of[sg.a,sg.b])deg.set(v,(deg.get(v)||0)+1);
+  const used=new Set();
+  for(const s0 of segs){if(used.has(s0.id)||deg.get(s0.a)!==2||deg.get(s0.b)!==2)continue;
+    const loop=[s0],ring=[s0.a];let v=s0.b,cur=s0,ok=true;used.add(s0.id);
+    while(v!==s0.a){ring.push(v);const nx=segs.find(t=>!used.has(t.id)&&t!==cur&&(t.a===v||t.b===v));
+      if(!nx||deg.get(v)!==2){ok=false;break}used.add(nx.id);loop.push(nx);v=nx.a===v?nx.b:nx.a;cur=nx}
+    if(ok&&ring.length>=3)out.push({objs:loop,rings:[ring.map(P)],style:s0});
+  }
+  // ordre d'empilement : l'élément créé le plus tôt est « derrière »
+  return out.sort((a,b)=>objs.indexOf(a.objs[0])-objs.indexOf(b.objs[0]));
+}
+// --- Concepteur de forme (Maj+M) : cliquer / glisser sur les zones délimitées par les formes
+// sans touche ou Maj : « + » réunit les zones ; Ctrl ou Alt : « − » les retire
+const SB={key:'',pieces:[],hover:-1,chosen:null,mode:'plus',list:[],mouse:null};
+function sbList(){let l=pfInputs();if(l.length<2)l=pfInputs(new Set(objs.map(o=>o.id)));return l} // la sélection, sinon toute la figure
+function sbRefresh(){
+  compute();const l=sbList(),key=JSON.stringify(l.map(x=>x.rings));
+  if(key===SB.key)return;SB.key=key;SB.list=l;SB.hover=-1;
+  try{SB.pieces=l.length>=1?Pathfinder.run('divide',l.map(x=>x.rings)):[]}catch(e){SB.pieces=[]}
+}
+const sbAt=q=>SB.pieces.findIndex(pc=>Pathfinder.inside(pc.rings,q));
+function sbApply(){
+  const idx=[...SB.chosen];SB.chosen=null;if(!idx.length){render();return}
+  const list=SB.list,first=SB.pieces[idx[0]];
+  let res;try{res=Pathfinder.build(list.map(x=>x.rings),idx.map(i=>SB.pieces[i].rings),SB.mode,first.src)}catch(e){toast('Calcul impossible sur ces formes');return}
+  commit();
+  // les éléments de départ sont remplacés ; leurs points restent en place
+  for(const x of list)for(const o of x.objs){if(!objs.includes(o))continue;compute();freezeDeps(o.id);objs=objs.filter(t=>t!==o)}
+  const made=res.map(r=>{const st=list[r.src].style;return{id:nid++,t:'shape',polys:r.rings,color:st.color,size:st.size||S.size,dash:!!st.dash,fill:st.fill||null}});
+  objs.push(...made);sel=new Set(made.map(m=>m.id));SB.key='';save();render();
+  toast(SB.mode==='plus'?(idx.length>1?idx.length+' zones réunies':'Zone séparée'):(idx.length>1?idx.length+' zones retirées':'Zone retirée'));
+}
+function sbDraw(){
+  if(S.tool!=='builder')return;sbRefresh();
+  SB.pieces.forEach((pc,i)=>{
+    const on=SB.chosen&&SB.chosen.has(i),hov=i===SB.hover&&!SB.chosen;if(!on&&!hov)return;
+    const P=paintPath({polys:pc.rings});c.save();c.fillStyle=SB.mode==='minus'?'rgba(214,69,61,.28)':'rgba(47,111,214,.25)';c.fill(P,'evenodd');
+    c.setLineDash([4/Z,3/Z]);c.strokeStyle=SB.mode==='minus'?'#d6453d':SEL;c.lineWidth=1.5/Z;c.stroke(P);c.restore();
+  });
+}
+
 // --- gomme : efface au clic et en glissant
 function eraseAt(q){
   const sp=snapAt(q,{pointsOnly:true,hit:true}),pt=sp.type==='pt'?sp.id:null,h=pt?null:hitObj(q);const id=pt??(h&&h.o.id);
@@ -854,6 +913,7 @@ cv.addEventListener('pointerdown',e=>{
     render();return;
   }
   if(S.tool==='angleval'&&!pop.hidden)return;
+  if(S.tool==='builder'){sbRefresh();SB.mode=Pathfinder.modeOf(e);const i=sbAt(q);SB.chosen=new Set(i>=0?[i]:[]);drag={mode:'build',last:q};render();return}
   if(S.tool==='erase'){drag={mode:'erase',done:false};eraseAt(q);return}
   if(S.tool==='scissors'){cutAt(q);return}
   if(S.tool==='fill'){fillAt(q,e.altKey);return}
@@ -867,6 +927,13 @@ cv.addEventListener('dblclick',e=>{
 cv.addEventListener('pointermove',e=>{
   if(pan){panBy(e.clientX-pan.x,e.clientY-pan.y);pan={x:e.clientX,y:e.clientY};return}
   const q=pos(e);mouse=q;
+  if(S.tool==='builder'){const b=cv.getBoundingClientRect();SB.mouse=[e.clientX-b.left,e.clientY-b.top];SB.mode=Pathfinder.modeOf(e)}
+  if(drag&&drag.mode==='build'){ // on ramasse toutes les zones traversées
+    const a=drag.last,n=Math.max(1,Math.ceil(len(sub(q,a))*Z/4));
+    for(let k=1;k<=n;k++){const i=sbAt(add(a,mul(sub(q,a),k/n)));if(i>=0)SB.chosen.add(i)}
+    drag.last=q;render();return;
+  }
+  if(S.tool==='builder'){sbRefresh();SB.hover=sbAt(q);snapNow=null;render();return}
   if(drag){moveDrag(q,e);render();return}
   const ih=instHit(q);
   cv.dataset.over=ih?(ih.part==='body'?(passThrough(q)?'':'inst'):ih.part==='rot'||ih.part==='knob'?'rot':'tip'):'';
@@ -877,9 +944,12 @@ cv.addEventListener('pointermove',e=>{
   if(S.tool==='arc'&&pending.length===2){const ce=P(pending[0]);if(ce){const a=ang(sub(q,ce));let d=a-arcLast;d=mod(d+Math.PI,TAU)-Math.PI;arcSweep+=d;arcLast=a}}
   render();
 });
-cv.addEventListener('pointerleave',()=>{if(!drag&&!pan){mouse=null;snapNow=null;render()}});
+cv.addEventListener('pointerleave',()=>{if(!drag&&!pan){mouse=null;snapNow=null;SB.mouse=null;SB.hover=-1;render()}});
+cv.addEventListener('contextmenu',e=>{if(S.tool==='builder')e.preventDefault()}); // Ctrl+clic sur Mac
+for(const ev of['keydown','keyup'])document.addEventListener(ev,e=>{if(S.tool==='builder'&&['Control','Alt','Meta','Shift'].includes(e.key)){SB.mode=Pathfinder.modeOf(e);render()}});
 function endPointer(){
   if(pan){pan=null;delete cv.dataset.pan;return}
+  if(drag&&drag.mode==='build'){drag=null;sbApply();return}
   if(drag){
     if(drag.mode==='sel'&&!drag.done)sel=new Set(groupOf(drag.id)); // simple clic dans une sélection : ne garder que cet élément
     if(drag.trace){const t=drag.trace;if(Math.abs(t.sweep)>.02){commit();const full=Math.abs(t.sweep)>=TAU-1e-3;objs.push({id:nid++,t:'arcfix',cx:t.c[0],cy:t.c[1],r:t.r,a0:t.a0,sw:full?TAU:t.sweep,color:S.color,size:S.size,dash:dashOf('compass')})}}
@@ -927,7 +997,7 @@ function settleInst(n){
 function movable(){
   const out=new Map(),seen=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
   const walk=id=>{if(seen.has(id))return;seen.add(id);const o=byId.get(id);if(!o)return;
-    if(o.t==='pt')out.set(id,{x:o.x,y:o.y});else if(o.t==='arcfix')out.set(id,{cx:o.cx,cy:o.cy});else if(o.t==='paint')out.set(id,{polys:o.polys});
+    if(o.t==='pt')out.set(id,{x:o.x,y:o.y});else if(o.t==='arcfix')out.set(id,{cx:o.cx,cy:o.cy});else if(o.t==='paint'||o.t==='shape')out.set(id,{polys:o.polys});
     for(const k of REFS)if(o[k]!=null)walk(o[k]);};
   for(const id of sel)walk(id);
   return out;
@@ -952,7 +1022,7 @@ function touches(o,g,a,b){
     return poly(pts);
   }
   if(g.co)return poly(coteEnds(g));
-  if(g.paint)return g.polys.some(r=>poly([...r,r[0]]))||hitCtx.isPointInPath(paintPath(g),(x0+x1)/2,(y0+y1)/2,'evenodd');
+  if(g.paint||g.shape)return g.polys.some(r=>poly([...r,r[0]]))||hitCtx.isPointInPath(paintPath(g),(x0+x1)/2,(y0+y1)/2,'evenodd');
   return false;
 }
 function inRect(o,g,a,b){ // l'objet est-il entièrement dans le cadre ?
@@ -967,7 +1037,7 @@ function inRect(o,g,a,b){ // l'objet est-il entièrement dans le cadre ?
     for(let i=0;i<=16;i++){const t=a0+span*i/16;if(!ins(add(g.c,[g.r*Math.cos(t),g.r*Math.sin(t)])))return false}return true}
   return false;
 }
-function applyMove(o,v,d){if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
+function applyMove(o,v,d){if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint'||o.t==='shape')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
 function shiftSel(d){ // déplacer la sélection d'un vecteur (px de la feuille)
   const m=movable();if(!m.size)return;commit();
   for(const o of objs){const v=m.get(o.id);if(v)applyMove(o,v,d)}
@@ -1038,7 +1108,7 @@ function figureBox(){return boxOf(objs)}
 function boxOf(list){ // boîte englobant des éléments
   let b=null;const addp=(x,y)=>{b=b?[Math.min(b[0],x),Math.min(b[1],y),Math.max(b[2],x),Math.max(b[3],y)]:[x,y,x,y]};
   for(const o of list){const g=G.get(o.id);if(!g)continue;if(g.pt)addp(g.x,g.y);else if(g.ci){addp(g.c[0]-g.r,g.c[1]-g.r);addp(g.c[0]+g.r,g.c[1]+g.r)}
-    else if(g.ln&&g.kind==='seg'){addp(...g.p);addp(...add(g.p,mul(g.d,g.t1)))}else if(g.paint)for(const r of g.polys)for(const p of r)addp(...p);else if(g.co)for(const p of coteEnds(g))addp(...p)}
+    else if(g.ln&&g.kind==='seg'){addp(...g.p);addp(...add(g.p,mul(g.d,g.t1)))}else if(g.paint||g.shape)for(const r of g.polys)for(const p of r)addp(...p);else if(g.co)for(const p of coteEnds(g))addp(...p)}
   return b;
 }
 function clampView(){if(isInf())return;const ax=(o,size,vp)=>size<=vp-2*M?(vp-size)/2:Math.min(M,Math.max(vp-M-size,o));OX=ax(OX,W*Z,VW);OY=ax(OY,H*Z,VH)}
@@ -1062,7 +1132,7 @@ const ro=new ResizeObserver(resize);ro.observe(sheet);
 /* ============================================================
    Clavier, réglages, format, copie
    ============================================================ */
-const KEYS={x:'scissors',f:'fill',q:'cote',v:'move',h:'hand',p:'point',s:'segment',d:'line',r:'ray',m:'mid',e:'perp',l:'par',b:'bis',c:'circle',k:'report',a:'arc',g:'angle',t:'angleval'};
+const KEYS={n:'medi',x:'scissors',f:'fill',q:'cote',v:'move',h:'hand',p:'point',s:'segment',d:'line',r:'ray',m:'mid',e:'perp',l:'par',b:'bis',c:'circle',k:'report',a:'arc',g:'angle',t:'angleval'};
 document.addEventListener('keydown',e=>{
   if(e.target.closest('input,select,textarea,dialog'))return;
   const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
@@ -1079,7 +1149,7 @@ document.addEventListener('keydown',e=>{
   if((e.key==='Delete'||e.key==='Backspace')&&sel.size){e.preventDefault();deleteSel();return}
   if(e.key.startsWith('Arrow')&&sel.size&&S.tool==='move'){e.preventDefault();const st=(e.shiftKey?10:1)*MM;shiftSel({ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[e.key]);return}
   if(e.shiftKey&&k==='e'){setTool('erase');return}
-  if(e.shiftKey&&k==='m'){setTool('medi');return}
+  if(e.shiftKey&&k==='m'){setTool('builder');return}
   if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
 });
 document.addEventListener('keyup',e=>{if(e.key===' '){space=false;delete cv.dataset.space}if(e.key==='Alt'){altDown=false}});
