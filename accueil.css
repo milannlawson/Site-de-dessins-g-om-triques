@@ -1,0 +1,42 @@
+/* VOICE: un atelier calme, deux portes d'entrée
+   IDEA: deux feuilles posées sur le bureau : une quadrillée, une de géométrie au compas
+   PICTURE: chaque choix est sa propre feuille illustrée
+   COLOUR and TYPE: papier #fffad8, turquoise #0cc0b4, encre bleu nuit, rouge en accent ; Kalam + Inter
+   LAYOUT: titre en haut, deux grandes cartes côte à côte, empilées sur téléphone */
+:root{color-scheme:light dark;--bg:light-dark(#e9edf3,#11141a);--paper:#fffad8;--panel:light-dark(#fdfdfb,#1a1e26);--ink:light-dark(#1d2433,#e6e9ef);--mute:light-dark(#5b6577,#9aa3b2);--teal:#0cc0b4;--line:light-dark(#d5dce7,#2c3340);--acc:#d6453d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* en-tête commun */
+.top{display:flex;align-items:center;gap:16px;padding:14px max(4vw,16px);background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{font:700 26px/1 Kalam,cursive;text-decoration:none;white-space:nowrap}
+.brand span{color:var(--acc)}
+.back{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;text-decoration:none;font-size:15px;background:var(--panel)}
+.back:hover{border-color:var(--ink)}
+
+/* accueil */
+.home{max-width:1100px;margin:0 auto;padding:clamp(28px,5vw,64px) max(4vw,16px)}
+.home h1{font:700 clamp(34px,5vw,52px)/1.05 Kalam,cursive;margin:0 0 8px;text-wrap:balance}
+.home h1 span{color:var(--acc)}
+.home .lead{margin:0 0 clamp(24px,4vw,40px);color:var(--mute);font-size:17px;max-width:60ch}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,3vw,32px)}
+.choice{display:flex;flex-direction:column;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.06),0 18px 40px -24px rgba(20,30,60,.45);transition:transform .2s ease,box-shadow .2s ease}
+.choice:hover{transform:translateY(-4px);box-shadow:0 1px 2px rgba(0,0,0,.06),0 26px 50px -24px rgba(20,30,60,.55)}
+.choice svg{display:block;width:100%;height:auto;aspect-ratio:4/3;background:var(--paper)}
+.choice .txt{padding:18px 22px 22px;display:flex;flex-direction:column;gap:6px}
+.choice h2{margin:0;font:700 28px/1.1 Kalam,cursive}
+.choice p{margin:0;color:var(--mute)}
+.choice .go{margin-top:8px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.choice:hover .go{color:var(--acc)}
+@media(max-width:640px){.choices{grid-template-columns:minmax(0,1fr)}}
+
+/* page en préparation */
+.soon{min-height:calc(100vh - 70px);display:grid;place-items:center;padding:32px 16px}
+.soon .card{max-width:520px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px;box-shadow:0 18px 40px -24px rgba(20,30,60,.45)}
+.soon svg{width:100%;max-width:340px;height:auto;border-radius:10px;background:var(--paper)}
+.soon h1{font:700 clamp(30px,4vw,42px)/1.1 Kalam,cursive;margin:18px 0 8px}
+.soon p{margin:0 0 18px;color:var(--mute)}
