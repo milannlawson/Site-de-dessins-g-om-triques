@@ -1,6 +1,6 @@
 /* Dessin géométrique : complète style.css (en-tête, feuille, zoom, fenêtre de format) */
 .tools.geo{width:auto;gap:4px}
-.tgrid{display:grid;grid-template-columns:repeat(2,40px);gap:2px}
+.tgrid{display:grid;grid-template-columns:repeat(3,40px);gap:2px}
 .tcap{font-size:11px;color:var(--mute);padding:2px 2px 0;white-space:nowrap}
 .tools.geo button span.gl{font:600 15px/1 Inter,sans-serif}
 #cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
