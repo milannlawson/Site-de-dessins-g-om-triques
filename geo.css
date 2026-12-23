@@ -36,3 +36,12 @@
 #fmtDlg .fmts{grid-template-columns:repeat(4,minmax(0,1fr))}
 #fmtDlg{width:min(540px,calc(100vw - 32px))}
 @media(max-width:520px){#fmtDlg .fmts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* barres de défilement */
+.sb{position:absolute;z-index:4;border-radius:7px;background:rgba(29,36,51,.06)}
+.sb.v{top:2px;right:2px;bottom:44px;width:12px}
+.sb.h{left:2px;right:16px;bottom:42px;height:12px}
+.sb i{position:absolute;display:block;border-radius:6px;background:rgba(29,36,51,.38);cursor:grab}
+.sb i:hover,.sb i:active{background:rgba(29,36,51,.6)}
+.sb.v i{left:2px;right:2px}
+.sb.h i{top:2px;bottom:2px}
