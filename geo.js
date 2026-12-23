@@ -79,6 +79,11 @@ function geom(o){
       return{ci:1,c:[o.cx,o.cy],r:o.r,arc:o.full?null:[o.a0,o.a1,o.ccw]}}
     case'paint':return{paint:1,polys:o.polys,fill:o.fill};
     case'shape':return{shape:1,polys:o.polys,fill:o.fill}; // forme issue du Pathfinder
+    // éléments figés : ils gardent leur forme mais ne dépendent plus de rien
+    case'lnfix':return{ln:1,p:[o.px,o.py],d:[o.dx,o.dy],t0:o.t0==null?-Infinity:o.t0,t1:o.t1==null?Infinity:o.t1,kind:o.kind};
+    case'cotefix':{const A=[o.ax,o.ay],B=[o.bx,o.by];return{co:1,A,B,n:perp(norm(sub(B,A))),off:o.off}}
+    case'coterfix':return{co:1,radial:1,c:[o.cx,o.cy],r:o.r,ang:o.ang};
+    case'angfix':return{an:1,v:[o.vx,o.vy],a0:o.a0,a1:o.a1,ccw:o.ccw,deg:o.deg};
     case'cote':{const a=P(o.a),b=P(o.b);if(!a||!b||len(sub(b,a))<1e-9)return null;return{co:1,A:a,B:b,n:perp(norm(sub(b,a))),off:o.off}}
     case'coter':{const g=G.get(o.o);if(!g||!g.ci)return null;return{co:1,radial:1,c:g.c,r:g.r,ang:o.ang}}
     case'ang':{const a=P(o.a),v=P(o.v),b=P(o.b);if(!a||!v||!b)return null;
@@ -126,14 +131,31 @@ function distTo(g,q){ // distance d'un point à un objet
 }
 const ANG_R=22;
 
-// --- dépendances (pour la gomme)
+// --- dépendances
 const REFS=['a','b','v','c','p','q','l','o','o1','o2'];
-function removeWithDeps(id){
-  const gone=new Set([id]);let grew=true;
-  while(grew){grew=false;for(const o of objs)if(!gone.has(o.id)&&REFS.some(k=>gone.has(o[k]))){gone.add(o.id);grew=true}}
-  objs=objs.filter(o=>!gone.has(o.id));
-  return gone.size;
+const FIX=new Set(['lnfix','cotefix','coterfix','angfix']);
+// fige un élément à sa place actuelle : il ne dépend plus des autres (même forme, même style, même nom)
+function freezeObj(o){
+  const g=G.get(o.id);if(!g)return false;
+  const keep={id:o.id,color:o.color,size:o.size,dash:o.dash,name:o.name,grp:o.grp};
+  let n=null;
+  if(g.pt)n={t:'pt',x:g.x,y:g.y};
+  else if(g.ln)n={t:'lnfix',px:g.p[0],py:g.p[1],dx:g.d[0],dy:g.d[1],t0:isFinite(g.t0)?g.t0:null,t1:isFinite(g.t1)?g.t1:null,kind:g.kind};
+  else if(g.ci){const sw=g.arc?sweepOf(g):null;n={t:'arcfix',cx:g.c[0],cy:g.c[1],r:g.r,a0:sw?sw.a0:0,sw:sw?sw.sw:TAU}}
+  else if(g.co)n=g.radial?{t:'coterfix',cx:g.c[0],cy:g.c[1],r:g.r,ang:g.ang}:{t:'cotefix',ax:g.A[0],ay:g.A[1],bx:g.B[0],by:g.B[1],off:g.off};
+  else if(g.an)n={t:'angfix',vx:g.v[0],vy:g.v[1],a0:g.a0,a1:g.a1,ccw:g.ccw,deg:g.deg};
+  if(!n)return false;
+  for(const k of Object.keys(o))delete o[k];
+  Object.assign(o,keep,n);if(o.name==null)delete o.name;if(o.grp==null)delete o.grp;return true;
 }
+// supprimer un seul élément : ce qui était construit à partir de lui reste en place, figé
+function removeOnly(id){
+  compute();
+  for(const o of objs)if(o.id!==id&&REFS.some(k=>o[k]===id))freezeObj(o);
+  const before=objs.length;objs=objs.filter(o=>o.id!==id);
+  return before-objs.length;
+}
+const removeWithDeps=removeOnly; // les éléments sont indépendants : on n'efface jamais ce qui en dépend
 
 // --- création d'objets
 function addObj(o){
@@ -399,6 +421,7 @@ function render(){
   liveMeasure();
   if(S.tool==='builder'&&SB.mouse)Pathfinder.badge(c,SB.mouse[0],SB.mouse[1],SB.mode);
   $('undo').disabled=!past.length;$('redo').disabled=!future.length;$('del').disabled=!sel.size;
+  updateBars();
 }
 // --- mesure en direct : toujours lisible à côté de la souris, quel que soit le zoom
 const nm=id=>{const o=objs.find(x=>x.id===id);return o&&o.name||''};
@@ -500,7 +523,7 @@ const TOOLS=[
   {t:'builder',n:'Concepteur de forme — glisser pour réunir (+), Ctrl ou Alt pour retirer (−)',k:'Maj+M',h:'Concepteur de forme : cliquez ou glissez sur les zones. Sans touche (ou Maj) : « + » réunit ; avec Ctrl ou Alt : « − » retire. Agit sur la sélection, ou sur toute la figure.',i:'<path d="M2 3h8v8H2z"/><path d="M6 7h9v8H6z"/><path d="M6 7h4v4H6z" fill="currentColor"/><path d="M13 1.5v4M11 3.5h4" stroke-width="1.6"/>'},
   {t:'glue',n:'Colle — grouper / dégrouper la sélection',k:'Ctrl+G',h:'',i:'<path d="M7 7h4l1 9H6z"/><path d="M8 7V4.5a1 1 0 012 0V7"/><path d="M9 2v.5" stroke-width="2"/>'},
   {t:'fill',n:'Remplissage',k:'F',h:'Remplissage : cliquez dans une zone fermée par des traits, même formée par plusieurs éléments. Alt+clic retire la couleur. La couleur ne suit pas si la figure bouge ensuite.',i:'<path d="M3.5 8.5L9 3l5.5 5.5L9 14z"/><path d="M3.5 8.5h11"/><path d="M15.5 11.5s1.2 1.6 1.2 2.4a1.2 1.2 0 01-2.4 0c0-.8 1.2-2.4 1.2-2.4z" fill="currentColor"/>'},
-  {t:'erase',n:'Gomme',k:'Maj+E',h:'Gomme : cliquez ou glissez sur les éléments à effacer (avec ce qui en dépend).',i:'<path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/>'}
+  {t:'erase',n:'Gomme',k:'Maj+E',h:'Gomme : cliquez ou glissez sur les éléments à effacer. Ce qui en dépendait reste en place.',i:'<path d="M7 15l-4-4 7-7 5 5-6 6H7zM16 15H9"/>'}
 ];
 const INSTS=[
   {n:'ruler',t:'Règle graduée',i:'<rect x="1.5" y="6" width="15" height="6" rx="1"/><path d="M4 6v2M6.5 6v3M9 6v2M11.5 6v3M14 6v2" stroke-width="1.1"/>'},
@@ -635,7 +658,7 @@ function toolClick(q,e){
       if(pending.length===2)askAngle();break}
     case'erase':{
       const sp=snapAt(q,{pointsOnly:true,hit:true}),pt=sp.type==='pt'?sp.id:null,h=pt?null:hitObj(q);const id=pt||(h&&h.o.id);
-      if(id!=null){commit();const n=removeWithDeps(id);if(n>1)toast(n-1+' objet'+(n>2?'s':'')+' dépendant'+(n>2?'s':'')+' effacé'+(n>2?'s':'')+' aussi');save()}break}
+      if(id!=null){commit();removeOnly(id);save()}break}
   }
   render();
 }
@@ -710,12 +733,10 @@ function askName(id){
 // les perpendiculaires/parallèles qui s'appuyaient dessus s'appuient sur le premier morceau
 function freezeDeps(id,newLine){
   for(const o of objs){
-    if(!REFS.some(k=>o[k]===id))continue;
-    if(POINTS.has(o.t)){const g=G.get(o.id);if(g){for(const k of REFS)delete o[k];delete o.k;delete o.i;delete o.deg;o.t='pt';o.x=g.x;o.y=g.y}}
-    else if(o.l===id&&newLine!=null)o.l=newLine;
+    if(o.id===id||!REFS.some(k=>o[k]===id))continue;
+    if(o.l===id&&newLine!=null&&!POINTS.has(o.t))o.l=newLine; // perpendiculaire/parallèle : s'appuie sur le 1er morceau
+    else freezeObj(o);
   }
-  // ce qui ne peut pas suivre (cote de rayon d'un cercle coupé…) est retiré
-  objs=objs.filter(o=>!REFS.some(k=>o[k]===id)||o.id===id);
 }
 function sweepOf(g){ // départ et sens de parcours d'un arc
   const[a0,a1,ccw]=g.arc;return{a0,sw:ccw?-mod(a0-a1,TAU):mod(a1-a0,TAU)};
@@ -1009,7 +1030,7 @@ function settleInst(n){
 function movable(){
   const out=new Map(),seen=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
   const walk=id=>{if(seen.has(id))return;seen.add(id);const o=byId.get(id);if(!o)return;
-    if(o.t==='pt')out.set(id,{x:o.x,y:o.y});else if(o.t==='arcfix')out.set(id,{cx:o.cx,cy:o.cy});else if(o.t==='paint'||o.t==='shape')out.set(id,{polys:o.polys});
+    if(o.t==='pt')out.set(id,{x:o.x,y:o.y});else if(o.t==='arcfix')out.set(id,{cx:o.cx,cy:o.cy});else if(o.t==='paint'||o.t==='shape')out.set(id,{polys:o.polys});else if(FIX.has(o.t))out.set(id,{...o});
     for(const k of REFS)if(o[k]!=null)walk(o[k]);};
   for(const id of sel)walk(id);
   return out;
@@ -1049,7 +1070,10 @@ function inRect(o,g,a,b){ // l'objet est-il entièrement dans le cadre ?
     for(let i=0;i<=16;i++){const t=a0+span*i/16;if(!ins(add(g.c,[g.r*Math.cos(t),g.r*Math.sin(t)])))return false}return true}
   return false;
 }
-function applyMove(o,v,d){if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint'||o.t==='shape')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
+function applyMove(o,v,d){
+  if(FIX.has(o.t)){const pairs={lnfix:[['px','py']],cotefix:[['ax','ay'],['bx','by']],coterfix:[['cx','cy']],angfix:[['vx','vy']]}[o.t];
+    for(const[x,y]of pairs){o[x]=v[x]+d[0];o[y]=v[y]+d[1]}return}
+  if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint'||o.t==='shape')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
 function shiftSel(d){ // déplacer la sélection d'un vecteur (px de la feuille)
   const m=movable();if(!m.size)return;commit();
   for(const o of objs){const v=m.get(o.id);if(v)applyMove(o,v,d)}
@@ -1108,6 +1132,36 @@ const fmtLabel=()=>{const f=FORMATS[S.page?.f]||FORMATS.A4;return f.label+(f.inf
 const ZMIN=.05,ZMAX=8,M=16;
 const fitZ=()=>Math.max(ZMIN,Math.min((VW-2*M)/W,(VH-2*M)/H));
 function redraw(){$('zoomVal').textContent=Math.round(Z*100)+' %';render()}
+function toOrigin(){const o=origin();OX=VW/2-o[0]*Z;OY=VH/2-o[1]*Z;fitted=false;clampView();closePop();redraw()}
+// barres de défilement : l'étendue est la feuille, ou (toile infinie) la figure et la vue, avec une marge
+function extent(){
+  const vr=viewRect();if(!isInf())return[0,0,W,H];
+  const b=figureBox()||[...origin(),...origin()],m=300;
+  return[Math.min(b[0]-m,vr[0]),Math.min(b[1]-m,vr[1]),Math.max(b[2]+m,vr[2]),Math.max(b[3]+m,vr[3])];
+}
+function updateBars(){
+  const e=extent(),vr=viewRect();
+  for(const[id,i0,i1,v0,v1]of[['sbH',0,2,vr[0],vr[2]],['sbV',1,3,vr[1],vr[3]]]){
+    const bar=$(id),th=bar.firstElementChild,L=e[i1]-e[i0],a=Math.max(0,(Math.max(v0,e[i0])-e[i0])/L),b=Math.min(1,(Math.min(v1,e[i1])-e[i0])/L);
+    const full=b-a>=.999;bar.hidden=full;if(full)continue;
+    if(id==='sbH'){th.style.left=a*100+'%';th.style.width=Math.max(4,(b-a)*100)+'%'}else{th.style.top=a*100+'%';th.style.height=Math.max(4,(b-a)*100)+'%'}
+  }
+}
+for(const id of['sbH','sbV']){
+  const bar=$(id),th=bar.firstElementChild,hz=id==='sbH';
+  th.addEventListener('pointerdown',e=>{
+    e.preventDefault();e.stopPropagation();th.setPointerCapture(e.pointerId);
+    const e0=extent(),L=(hz?e0[2]-e0[0]:e0[3]-e0[1]),track=hz?bar.clientWidth:bar.clientHeight;let last=hz?e.clientX:e.clientY;
+    const mv=ev=>{const cur=hz?ev.clientX:ev.clientY,d=(cur-last)/track*L*Z;last=cur;hz?panBy(-d,0):panBy(0,-d)};
+    const up=()=>{th.removeEventListener('pointermove',mv);th.removeEventListener('pointerup',up)};
+    th.addEventListener('pointermove',mv);th.addEventListener('pointerup',up);
+  });
+  bar.addEventListener('pointerdown',e=>{ // clic sur le rail : on saute d'une page
+    if(e.target!==bar)return;const r=th.getBoundingClientRect(),before=hz?e.clientX<r.left:e.clientY<r.top,step=(hz?VW:VH)*.9;
+    hz?panBy(before?step:-step,0):panBy(0,before?step:-step);
+  });
+}
+$('zoomOrigin').onclick=toOrigin;
 function fit(){
   if(isInf()){ // toile infinie : on cadre la figure, ou l'origine à 100 % si la toile est vide
     const b=figureBox();
@@ -1131,7 +1185,7 @@ const stepZoom=dir=>zoomAt(dir>0?(STEPS.find(z=>z>Z+1e-3)||ZMAX):([...STEPS].rev
 $('zoomIn').onclick=()=>stepZoom(1);$('zoomOut').onclick=()=>stepZoom(-1);$('zoomVal').onclick=()=>zoomAt(1);$('zoomFit').onclick=()=>fit();
 cv.addEventListener('wheel',e=>{
   e.preventDefault();const b=cv.getBoundingClientRect(),sx=e.clientX-b.left,sy=e.clientY-b.top;
-  if(e.ctrlKey||e.metaKey)zoomAt(Z*Math.exp(-e.deltaY*(e.deltaMode?0.05:0.002)),sx,sy);
+  if(e.ctrlKey||e.metaKey)zoomAt(Z*Math.exp(-e.deltaY*(e.deltaMode?0.02:0.0007)),sx,sy); // ≈ 7 % par cran de molette
   else panBy(-(e.shiftKey?e.deltaY:e.deltaX),-(e.shiftKey?0:e.deltaY));
 },{passive:false});
 function resize(){
@@ -1162,6 +1216,7 @@ document.addEventListener('keydown',e=>{
   if(e.key.startsWith('Arrow')&&sel.size&&S.tool==='move'){e.preventDefault();const st=(e.shiftKey?10:1)*MM;shiftSel({ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[e.key]);return}
   if(e.shiftKey&&k==='e'){setTool('erase');return}
   if(e.shiftKey&&k==='m'){setTool('builder');return}
+  if(k==='o'&&!e.shiftKey&&!e.altKey){toOrigin();return}
   if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
 });
 document.addEventListener('keyup',e=>{if(e.key===' '){space=false;delete cv.dataset.space}if(e.key==='Alt'){altDown=false}});
