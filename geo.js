@@ -33,7 +33,7 @@ if(!S.dashBy||typeof S.dashBy!=='object')S.dashBy={};delete S.dash;
 const save=()=>{try{localStorage.setItem('geometrie',JSON.stringify({S,objs}))}catch(e){}};
 
 // --- historique
-function commit(){past.push(JSON.stringify(objs));if(past.length>150)past.shift();future=[]}
+function commit(keep){past.push(JSON.stringify(objs));if(past.length>150)past.shift();future=[];if(!keep)lastXf=null} // toute autre action arrête Ctrl+D
 function undo(){if(!past.length)return;future.push(JSON.stringify(objs));objs=JSON.parse(past.pop());pending=[];sel.clear();save();render()}
 function redoF(){if(!future.length)return;past.push(JSON.stringify(objs));objs=JSON.parse(future.pop());pending=[];sel.clear();save();render()}
 
@@ -181,6 +181,8 @@ function snapAt(q,opt={}){
     else if(onArc(ang(sub(q,g.c)),g.arc)){const k=ang(sub(q,g.c)),p=add(g.c,[g.r*Math.cos(k),g.r*Math.sin(k)]);best={d,type:'on',o:o.id,k,x:p[0],y:p[1]}}
   }}
   if(best)return best;
+  // espacement identique entre parallèles
+  {const sp=spacingSnap(q,T);if(sp)return{...sp,d:sp.e,type:'free',edge:1}}
   // origine et axes (quand ils sont affichés)
   if(S.axes){const o=origin(),d=len(sub(q,o));if(d<T)return{d,type:'free',x:o[0],y:o[1],edge:1};
     for(const[a,b]of[[[o[0]-1e6,o[1]],[o[0]+1e6,o[1]]],[[o[0],o[1]-1e6],[o[0],o[1]+1e6]]]){const r=segProj(q,a,b);if(r.d<T&&(!best||r.d<best.d))best={d:r.d,type:'free',x:r.q[0],y:r.q[1],edge:1}}}
@@ -405,7 +407,7 @@ function render(){
   c.save();if(!isInf()){c.beginPath();c.rect(0,0,W,H);c.clip()}c.lineCap='round';c.lineJoin='round';
   if(S.axes)drawAxes(c,vr);
   outlineNow=!!S.outline;drawFigure(c,true);outlineNow=false;
-  sbDraw();
+  sbDraw();drawSpacing();
   preview();
   c.restore();
   // instruments par-dessus la feuille
@@ -414,6 +416,7 @@ function render(){
   if(S.inst.prot.on)drawProt(c);
   if(S.inst.compass.on)drawCompass(c);
   if(drag&&drag.trace)traceArc(c);
+  drawSelBox();drawXfAids();
   // cadre de sélection
   if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];c.save();c.setLineDash([4/Z,3/Z]);c.strokeStyle=SEL;c.lineWidth=1/Z;c.fillStyle='rgba(47,111,214,.08)';c.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);c.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);c.restore()}
   // repère d'accroche
@@ -434,6 +437,7 @@ function measureText(){
       return segs.slice(0,3).join('   ')||null;
     }
     if(drag.n==='compass'&&drag.part!=='body')return'r = '+cm(compassGeo().r)+(drag.trace?'   '+fmtNum(Math.abs(drag.trace.sweep)*180/Math.PI,1)+'°':'');
+    if(drag.mode==='xf')return drag.info||null;
     if(drag.part==='rot'){const a=S.inst[drag.n].a;return fmtNum(mod(-a*180/Math.PI,360),1)+'°'}
     return null;
   }
@@ -519,6 +523,9 @@ const TOOLS=[
   {t:'angle',n:'Mesurer un angle (rapporteur)',k:'G',h:'Mesurer un angle : cliquez un point du premier côté, le sommet, puis un point du second côté.',i:'<path d="M2 15h14M2 15L11 3"/><path d="M8 15A6 6 0 0 0 5.6 10.2"/>'},
   {t:'cote',n:'Cotation',k:'Q',h:'Cotation : cliquez un segment, deux points ou un cercle, puis déplacez la souris pour placer la cote et cliquez.',i:'<path d="M3 13h12"/><path d="M3 10v6M15 10v6" stroke-width="1.1"/><path d="M5.5 11.4L3.4 13l2.1 1.6M12.5 11.4l2.1 1.6-2.1 1.6" stroke-width="1.1"/><path d="M6 6.5h6" stroke-width="2.4"/>'},
   {t:'angleval',n:'Angle de mesure donnée',k:'T',h:'Angle donné : cliquez un point du premier côté, puis le sommet, et entrez la mesure.',i:'<path d="M2 15h14M2 15L11 3"/><text x="10" y="13" font-size="7" fill="currentColor" stroke="none">°</text>'},
+  {t:'rotate',n:'Rotation autour d’un point',k:'Maj+R',h:'Rotation : sélectionnez des éléments (V), puis cliquez le centre de rotation et entrez l’angle. « Copier » tourne une copie. Ctrl+D répète.',i:'<path d="M14.5 9A5.5 5.5 0 1 1 9 3.5"/><path d="M9 1.2l2.4 2.3L9 5.8"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/>'},
+  {t:'reflect',n:'Symétrie axiale',k:'Maj+O',h:'Symétrie axiale : sélectionnez des éléments (V), puis cliquez l’axe (droite, segment) ou deux points. Crée le symétrique ; Maj+clic déplace l’original. Ctrl+D répète.',i:'<path d="M9 1.5v15" stroke-dasharray="2 2"/><path d="M7 4L2 14h5zM11 4l5 10h-5z"/>'},
+  {t:'symc',n:'Symétrie centrale',k:'',h:'Symétrie centrale : sélectionnez des éléments (V), puis cliquez le centre. Crée le symétrique ; Maj+clic déplace l’original. Ctrl+D répète.',i:'<path d="M2 12l4-7 3 4M16 6l-4 7-3-4"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/>'},
   {t:'scissors',n:'Ciseaux',k:'X',h:'Ciseaux : cliquez sur un segment pour le couper en deux à cet endroit. Un cercle s’ouvre à la 1re coupe et se sépare à la 2e.',i:'<circle cx="5" cy="13.5" r="2.3"/><circle cx="13" cy="13.5" r="2.3"/><path d="M6.6 11.8L13 2.5M11.4 11.8L5 2.5"/>'},
   {t:'builder',n:'Concepteur de forme — glisser pour réunir (+), Ctrl ou Alt pour retirer (−)',k:'Maj+M',h:'Concepteur de forme : cliquez ou glissez sur les zones. Sans touche (ou Maj) : « + » réunit ; avec Ctrl ou Alt : « − » retire. Agit sur la sélection, ou sur toute la figure.',i:'<path d="M2 3h8v8H2z"/><path d="M6 7h9v8H6z"/><path d="M6 7h4v4H6z" fill="currentColor"/><path d="M13 1.5v4M11 3.5h4" stroke-width="1.6"/>'},
   {t:'glue',n:'Colle — grouper / dégrouper la sélection',k:'Ctrl+G',h:'',i:'<path d="M7 7h4l1 9H6z"/><path d="M8 7V4.5a1 1 0 012 0V7"/><path d="M9 2v.5" stroke-width="2"/>'},
@@ -546,7 +553,7 @@ document.querySelectorAll('.tgrid').forEach(g=>g.addEventListener('click',e=>{
 },true));
 const toolBtns=[...document.querySelectorAll('#toolGrid [data-t]')];
 function setTool(t){
-  closePop();pending=[];S.tool=t;cv.dataset.t=t;if(t!=='move'&&t!=='builder')sel.clear();hoverObj=null;
+  closePop();xfCenter=null;pending=[];S.tool=t;cv.dataset.t=t;if(!['move','builder','rotate','reflect','symc'].includes(t))sel.clear();hoverObj=null;
   toolBtns.forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));SB.key='';SB.chosen=null;
   $('hint').textContent=$('hint').title=(TOOLS.find(x=>x.t===t)||{}).h||'';syncStyles();save();render();
 }
@@ -907,6 +914,218 @@ function sbDraw(){
   });
 }
 
+/* ============================================================
+   Transformations : cadre (agrandir / tourner), rotation autour d'un point,
+   symétries, copier-coller, Ctrl+D (répéter la transformation), espacement identique
+   ============================================================ */
+// --- transformations affines : M=[a,b,c,d,e,f] ⇒ x'=a·x+c·y+e, y'=b·x+d·y+f
+const Mx={
+  id:()=>[1,0,0,1,0,0],
+  tr:(tx,ty)=>[1,0,0,1,tx,ty],
+  mul:(A,B)=>[A[0]*B[0]+A[2]*B[1],A[1]*B[0]+A[3]*B[1],A[0]*B[2]+A[2]*B[3],A[1]*B[2]+A[3]*B[3],A[0]*B[4]+A[2]*B[5]+A[4],A[1]*B[4]+A[3]*B[5]+A[5]], // A∘B
+  at:(p,L)=>Mx.mul(Mx.tr(p[0],p[1]),Mx.mul(L,Mx.tr(-p[0],-p[1]))),
+  rot:(p,t)=>Mx.at(p,[Math.cos(t),Math.sin(t),-Math.sin(t),Math.cos(t),0,0]),
+  scale:(p,sx,sy)=>Mx.at(p,[sx,0,0,sy,0,0]),
+  refl:(p,u)=>Mx.at(p,[2*u[0]*u[0]-1,2*u[0]*u[1],2*u[0]*u[1],2*u[1]*u[1]-1,0,0]),
+  ap:(M,p)=>[M[0]*p[0]+M[2]*p[1]+M[4],M[1]*p[0]+M[3]*p[1]+M[5]],
+  lin:(M,v)=>[M[0]*v[0]+M[2]*v[1],M[1]*v[0]+M[3]*v[1]],
+  det:M=>M[0]*M[3]-M[1]*M[2]
+};
+// applique M à un élément à partir de sa copie d'origine v (seuls les éléments libres ou figés bougent ;
+// les éléments construits suivent les points dont ils dépendent)
+function applyAffine(o,v,M){
+  const P=(x,y)=>Mx.ap(M,[v[x],v[y]]),A=t=>ang(Mx.lin(M,[Math.cos(t),Math.sin(t)])),k=Math.sqrt(Math.abs(Mx.det(M))),flip=Mx.det(M)<0;
+  const set=(x,y,p)=>{o[x]=p[0];o[y]=p[1]};
+  switch(o.t){
+    case'pt':set('x','y',P('x','y'));break;
+    case'paint':case'shape':o.polys=v.polys.map(r=>r.map(p=>Mx.ap(M,p)));break;
+    case'arcfix':{set('cx','cy',P('cx','cy'));o.r=v.r*k;
+      const sw=v.sw!=null?v.sw:(v.full?TAU:v.ccw?-mod(v.a0-v.a1,TAU):mod(v.a1-v.a0,TAU));
+      o.a0=A(v.a0);o.sw=flip?-sw:sw;delete o.a1;delete o.ccw;delete o.full;break}
+    case'lnfix':{set('px','py',P('px','py'));const d=Mx.lin(M,[v.dx,v.dy]),f=len(d);[o.dx,o.dy]=mul(d,1/f);o.t0=v.t0==null?null:v.t0*f;o.t1=v.t1==null?null:v.t1*f;break}
+    case'cotefix':{const a=P('ax','ay'),b=P('bx','by'),n0=perp(norm([v.bx-v.ax,v.by-v.ay])),q=Mx.ap(M,[v.ax+n0[0]*v.off,v.ay+n0[1]*v.off]);
+      set('ax','ay',a);set('bx','by',b);o.off=dot(sub(q,a),perp(norm(sub(b,a))));break}
+    case'coterfix':set('cx','cy',P('cx','cy'));o.r=v.r*k;o.ang=A(v.ang);break;
+    case'angfix':set('vx','vy',P('vx','vy'));o.a0=A(v.a0);o.a1=A(v.a1);o.ccw=flip?!v.ccw:v.ccw;break;
+  }
+}
+// copie profonde des éléments qu'on peut déplacer (points libres, éléments figés…) dont dépend la sélection
+function movableOf(ids){
+  const out=new Map(),seen=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
+  const walk=id=>{if(seen.has(id))return;seen.add(id);const o=byId.get(id);if(!o)return;
+    if(o.t==='pt'||o.t==='arcfix'||o.t==='paint'||o.t==='shape'||FIX.has(o.t))out.set(id,structuredClone(o));
+    for(const k of REFS)if(o[k]!=null)walk(o[k]);};
+  for(const id of ids)walk(id);
+  return out;
+}
+const transformIds=(ids,M)=>{const m=movableOf(ids);for(const o of objs){const v=m.get(o.id);if(v)applyAffine(o,v,M)}};
+// --- copier : la sélection et tout ce dont elle dépend, avec de nouveaux identifiants et de nouveaux noms (A → A′)
+function cloneSet(ids){
+  const need=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
+  const walk=id=>{if(need.has(id)||!byId.has(id))return;need.add(id);const o=byId.get(id);for(const k of REFS)if(o[k]!=null)walk(o[k])};
+  for(const id of ids)walk(id);
+  return objs.filter(o=>need.has(o.id)).map(o=>structuredClone(o));
+}
+function pasteClones(list){ // ajoute des copies ; renvoie les nouveaux identifiants qui correspondent à ce qui était sélectionné
+  const map=new Map(),grpMap=new Map(),used=new Set(objs.filter(o=>o.name).map(o=>o.name));
+  for(const o of list)map.set(o.id,nid++);
+  const made=list.map(o=>{const n=structuredClone(o);n.id=map.get(o.id);for(const k of REFS)if(n[k]!=null&&map.has(n[k]))n[k]=map.get(n[k]);
+    if(n.name){let nm=n.name+'′';while(used.has(nm)&&nm.length<n.name.length+3)nm+='′'; // A → A′ → A″…
+      if(used.has(nm)){nm=null;for(let k=0;!nm;k++)for(let i=0;i<26&&!nm;i++){const c=String.fromCharCode(65+i)+(k||'');if(!used.has(c))nm=c}}
+      used.add(nm);n.name=nm.replace(/′′/g,'″')}
+    if(n.grp!=null){if(!grpMap.has(n.grp))grpMap.set(n.grp,Math.max(0,...objs.map(x=>x.grp||0),...grpMap.values())+1);n.grp=grpMap.get(n.grp)}
+    return n});
+  objs.push(...made);compute();
+  return{made,map};
+}
+let clip=null;
+function copySel(){if(!sel.size)return false;clip={list:cloneSet(sel),top:[...sel]};toastQuiet(sel.size+' élément'+(sel.size>1?'s':'')+' copié'+(sel.size>1?'s':''));return true}
+function pasteClip(){
+  if(!clip){toast('Rien à coller : copiez d’abord une sélection (Ctrl+C)');return}
+  commit(true);setTool('move');
+  const{map}=pasteClones(structuredClone(clip.list)),ids=clip.top.map(i=>map.get(i)).filter(Boolean);
+  const off=Mx.tr(5*MM,5*MM);transformIds(ids,off);sel=new Set(ids);
+  recordXf(off,true);save();render();toastQuiet('Collé');
+}
+// --- Ctrl+D : répéter la dernière transformation (avec copie si elle en avait fait une)
+let lastXf=null,keepXf=false;
+function recordXf(M,copy){
+  const ids=[...sel].sort().join();
+  // coller (ou copier en transformant) puis transformer la copie = une seule transformation qui crée une copie
+  if(lastXf&&lastXf.copy&&!copy&&lastXf.ids===ids)lastXf={M:Mx.mul(M,lastXf.M),copy:true,ids};
+  else lastXf={M,copy,ids};
+}
+function runXf(M,copy){ // transforme la sélection (ou une copie de la sélection) et le mémorise pour Ctrl+D
+  if(!sel.size){toast('Sélectionnez d’abord les éléments (outil Sélection, V)');return false}
+  commit(true);
+  if(copy){const{map}=pasteClones(cloneSet(sel)),ids=[...sel].map(i=>map.get(i)).filter(Boolean);transformIds(ids,M);sel=new Set(ids)}
+  else transformIds(sel,M);
+  recordXf(M,copy);save();render();return true;
+}
+function again(){
+  if(!sel.size){toast('Sélectionnez d’abord les éléments');return}
+  if(!lastXf){runXf(Mx.tr(5*MM,5*MM),true);toastQuiet('Dupliqué');return} // rien à répéter : on duplique
+  const{M,copy}=lastXf;
+  commit(true);
+  if(copy){const{map}=pasteClones(cloneSet(sel)),ids=[...sel].map(i=>map.get(i)).filter(Boolean);transformIds(ids,M);sel=new Set(ids)}
+  else transformIds(sel,M);
+  lastXf.ids=[...sel].sort().join();save();render();toastQuiet('Transformation répétée');
+}
+// --- cadre de transformation de la sélection (outil Sélection)
+function selBox(){
+  if(!sel.size)return null;const list=objs.filter(o=>sel.has(o.id));
+  if(list.length===1&&POINTS.has(list[0].t))return null; // un point seul : pas de cadre
+  const b=boxOf(list);if(!b||b[2]-b[0]<1e-6&&b[3]-b[1]<1e-6)return null;return b;
+}
+function boxHandles(b){
+  const[x0,y0,x1,y1]=b,mx=(x0+x1)/2,my=(y0+y1)/2,pad=8/Z;
+  const X0=x0-pad,Y0=y0-pad,X1=x1+pad,Y1=y1+pad;
+  return{rect:[X0,Y0,X1,Y1],rot:[mx,Y0-26/Z],h:[
+    {k:'nw',p:[X0,Y0],ax:[X1,Y1]},{k:'n',p:[mx,Y0],ax:[mx,Y1]},{k:'ne',p:[X1,Y0],ax:[X0,Y1]},{k:'e',p:[X1,my],ax:[X0,my]},
+    {k:'se',p:[X1,Y1],ax:[X0,Y0]},{k:'s',p:[mx,Y1],ax:[mx,Y0]},{k:'sw',p:[X0,Y1],ax:[X1,Y0]},{k:'w',p:[X0,my],ax:[X1,my]}]};
+}
+function handleAt(q){
+  if(S.tool!=='move')return null;const b=selBox();if(!b)return null;const H=boxHandles(b),T=8/Z;
+  if(len(sub(q,H.rot))<T)return{k:'rot',b,H};
+  for(const h of H.h)if(Math.max(Math.abs(q[0]-h.p[0]),Math.abs(q[1]-h.p[1]))<T)return{...h,b,H};
+  return null;
+}
+function drawSelBox(){
+  if(S.tool!=='move'||drag&&drag.mode==='marquee')return;const b=selBox();if(!b)return;const H=boxHandles(b),[X0,Y0,X1,Y1]=H.rect,q=1/Z;
+  c.save();c.setLineDash([]);c.strokeStyle=SEL;c.lineWidth=q;c.strokeRect(X0,Y0,X1-X0,Y1-Y0);
+  c.beginPath();c.moveTo((X0+X1)/2,Y0);c.lineTo(...H.rot);c.stroke();
+  c.fillStyle='#fff';for(const h of H.h){c.fillRect(h.p[0]-4*q,h.p[1]-4*q,8*q,8*q);c.strokeRect(h.p[0]-4*q,h.p[1]-4*q,8*q,8*q)}
+  c.beginPath();c.arc(...H.rot,5*q,0,TAU);c.fill();c.stroke();c.restore();
+}
+function xfDrag(q,e){ // agrandir ou tourner en tirant une poignée
+  const d=drag,b=d.b;let M;
+  if(d.k==='rot'){
+    const ctr=[(b[0]+b[2])/2,(b[1]+b[3])/2];let t=ang(sub(q,ctr))-ang(sub(d.start,ctr));
+    if(e.shiftKey)t=Math.round(t/(Math.PI/12))*(Math.PI/12);
+    t=mod(t+Math.PI,TAU)-Math.PI;M=Mx.rot(ctr,t);d.info=fmtNum(-t*180/Math.PI,1)+'°';
+  }else{
+    const ax=e.altKey?[(b[0]+b[2])/2,(b[1]+b[3])/2]:d.ax,p0=d.start;
+    const fx=d.k==='n'||d.k==='s'?1:(q[0]-ax[0])/((p0[0]-ax[0])||1e-9),fy=d.k==='e'||d.k==='w'?1:(q[1]-ax[1])/((p0[1]-ax[1])||1e-9);
+    let sx=fx,sy=fy;
+    if(e.shiftKey&&d.k.length===2){const f=Math.abs(fx)>Math.abs(fy)?fx:fy;sx=sy=f} // Maj : garder les proportions
+    M=Mx.scale(ax,sx,sy);d.info=Math.round(Math.abs(sx)*100)+' % × '+Math.round(Math.abs(sy)*100)+' %';
+  }
+  if(!d.done){commit(true);d.done=true}
+  for(const o of objs){const v=d.orig.get(o.id);if(v)applyAffine(o,v,M)}
+  d.M=M;
+}
+// --- rotation autour d'un point, symétries
+let xfCenter=null;
+function askRotate(ctr){
+  xfCenter=ctr;
+  pop.innerHTML=`<label for="rotIn">Rotation</label><input id="rotIn" type="number" inputmode="decimal" step="any" value="90"><span>°</span>
+    <div class="seg" id="rotDir"><button data-d="1" aria-pressed="true" title="Sens inverse des aiguilles d’une montre">↺</button><button data-d="-1" aria-pressed="false" title="Sens des aiguilles d’une montre">↻</button></div>
+    <button class="ib" id="rotMove" title="Tourner les éléments sélectionnés">Tourner</button><button class="ib ok" id="rotCopy" title="Tourner une copie (Entrée)">Copier</button>`;
+  pop.hidden=false;placePop(ctr);let dir=1;
+  pop.querySelector('#rotDir').onclick=e=>{const b=e.target.closest('button');if(!b)return;dir=+b.dataset.d;pop.querySelectorAll('#rotDir button').forEach(x=>x.setAttribute('aria-pressed',x===b))};
+  const go=copy=>{const v=parseFloat(pop.querySelector('#rotIn').value.replace(',','.'));if(!isFinite(v)){toast('Entrez un angle en degrés');return}
+    const M=Mx.rot(ctr,-v*dir*Math.PI/180);closePop();xfCenter=null;if(runXf(M,copy))toastQuiet((copy?'Copie tournée de ':'Tourné de ')+fmtNum(v,1)+'° — Ctrl+D pour répéter')};
+  pop.querySelector('#rotMove').onclick=()=>go(false);pop.querySelector('#rotCopy').onclick=()=>go(true);
+  const inp=pop.querySelector('#rotIn');inp.onkeydown=e=>{if(e.key==='Enter')go(true);if(e.key==='Escape'){closePop();xfCenter=null;render()}};
+  setTimeout(()=>{inp.focus();inp.select()},0);render();
+}
+function xfClick(q,e){ // outils Rotation, Symétrie axiale, Symétrie centrale
+  if(!sel.size){toast('Sélectionnez d’abord les éléments à transformer (outil Sélection, V)');return}
+  const t=S.tool,s=snapAt(q,{pointsOnly:true}),p=s.type!=='free'?[s.x,s.y]:q,copy=!e.shiftKey; // Maj : transformer l'original
+  if(t==='rotate'){askRotate(p);return}
+  if(t==='symc'){if(runXf(Mx.rot(p,Math.PI),copy))toastQuiet((copy?'Symétrique créé':'Symétrie appliquée')+' — Ctrl+D pour répéter');return}
+  if(t==='reflect'){
+    if(!pending.length){
+      const h=s.type==='free'?hitObj(q,(o,g)=>!!g.ln):null;
+      if(h){if(runXf(Mx.refl(h.g.p,h.g.d),copy))toastQuiet((copy?'Symétrique créé':'Symétrie appliquée')+' — Ctrl+D pour répéter');return}
+      pending=[p];render();return; // 1er point de l'axe
+    }
+    const a=pending[0];pending=[];if(len(sub(p,a))<1e-6)return;
+    if(runXf(Mx.refl(a,norm(sub(p,a))),copy))toastQuiet((copy?'Symétrique créé':'Symétrie appliquée')+' — Ctrl+D pour répéter');
+  }
+}
+function drawXfAids(){
+  if(xfCenter){const q=1/Z;c.save();c.setLineDash([]);c.strokeStyle=SEL;c.lineWidth=1.5*q;c.beginPath();c.arc(...xfCenter,6*q,0,TAU);c.moveTo(xfCenter[0]-10*q,xfCenter[1]);c.lineTo(xfCenter[0]+10*q,xfCenter[1]);c.moveTo(xfCenter[0],xfCenter[1]-10*q);c.lineTo(xfCenter[0],xfCenter[1]+10*q);c.stroke();c.restore()}
+  if(S.tool==='reflect'&&pending.length&&Array.isArray(pending[0])&&mouse){const a=pending[0],s=snapNow||{x:mouse[0],y:mouse[1]},b=[s.x,s.y],g=lineFrom(a,b,'line');if(g)drawObj(c,{color:SEL,size:1.2/Z,dash:true},g,false)}
+}
+// --- espacement identique entre droites parallèles
+// on repère les écarts entre droites/segments parallèles ; un point qui arrive à la même distance d'une de ces droites s'y aimante
+function spacingSnap(q,T){
+  const L=objs.map(o=>({o,g:G.get(o.id)})).filter(x=>x.g&&x.g.ln);if(L.length<2)return null;
+  const par=(a,b)=>Math.abs(cross(a.d,b.d))<Math.sin(.5*Math.PI/180),off=(g,p)=>cross(g.d,sub(p,g.p)); // distance signée
+  const refs=[];
+  for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const A=L[i].g,B=L[j].g;if(!par(A,B))continue;const s=Math.abs(off(A,B.p));if(s>2)refs.push({s,A,B})}
+  if(!refs.length)return null;
+  let best=null;
+  for(const{g}of L){
+    const dq=off(g,q);
+    for(const r of refs){
+      if(!par(g,r.A))continue;
+      const e=Math.abs(Math.abs(dq)-r.s);if(e>=T||(best&&e>=best.e))continue;
+      // pas déjà occupé par une autre droite de la même famille
+      const target=Math.sign(dq||1)*r.s;if(L.some(x=>x.g!==g&&par(x.g,g)&&Math.abs(off(g,x.g.p)-target)<1))continue;
+      const p=sub(q,mul(perp(g.d),dq-target)); // on glisse le point perpendiculairement à la droite
+      best={e,x:p[0],y:p[1],eq:{g,s:r.s,ref:r,p}};
+    }
+  }
+  return best;
+}
+function drawSpacing(){
+  if(!snapNow||!snapNow.eq)return;const{g,s,ref,p}=snapNow.eq,q=1/Z,PINK='#d6337a';
+  const foot=(G2,pt)=>add(G2.p,mul(G2.d,dot(sub(pt,G2.p),G2.d)));
+  const dim=(a,b)=>{c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();const dd=norm(sub(b,a));arrow(c,a,mul(dd,-1),7*q);arrow(c,b,dd,7*q);
+    const m=mul(add(a,b),.5),t=S.unit==='mm'?fmtNum(s/MM,1)+' mm':fmtNum(s/MM/10,2)+' cm';
+    c.save();c.font=`600 ${12*q}px Inter,sans-serif`;c.textAlign='left';c.textBaseline='middle';c.lineWidth=3*q;c.strokeStyle='#fff';c.strokeText(t,m[0]+6*q,m[1]);c.fillStyle=PINK;c.fillText(t,m[0]+6*q,m[1]);c.restore()};
+  c.save();c.setLineDash([]);c.strokeStyle=PINK;c.fillStyle=PINK;c.lineWidth=1.2*q;
+  // écart de référence (entre les deux droites qui le définissent)
+  const mid=add(ref.A.p,mul(ref.A.d,isFinite(ref.A.t1)?ref.A.t1/2:0));dim(foot(ref.A,mid),foot(ref.B,mid));
+  // nouvel écart
+  dim(foot(g,p),p);
+  // guide pointillé à la distance trouvée
+  c.setLineDash([4*q,4*q]);const B=(VW+VH)/Z;c.beginPath();c.moveTo(...sub(p,mul(g.d,B)));c.lineTo(...add(p,mul(g.d,B)));c.stroke();
+  c.restore();
+}
+
 // --- gomme : efface au clic et en glissant
 function eraseAt(q){
   const sp=snapAt(q,{pointsOnly:true,hit:true}),pt=sp.type==='pt'?sp.id:null,h=pt?null:hitObj(q);const id=pt??(h&&h.o.id);
@@ -934,6 +1153,7 @@ cv.addEventListener('pointerdown',e=>{
   const ih=instHit(q);
   if(ih&&(ih.part!=='body'||!passThrough(q))){startInst(ih,q);return}
   if(S.tool==='move'){
+    const hd=handleAt(q);if(hd){drag={mode:'xf',k:hd.k,ax:hd.ax,b:hd.b,start:q,orig:movableOf(sel),done:false};render();return}
     const s=snapAt(q,{pointsOnly:true,hit:true}),h=s.type==='pt'?null:hitObj(q),id=s.type==='pt'?s.id:h?h.o.id:null;
     if(id!=null){
       const grp=groupOf(id); // un élément collé entraîne tout son groupe
@@ -945,6 +1165,7 @@ cv.addEventListener('pointerdown',e=>{
     render();return;
   }
   if(S.tool==='angleval'&&!pop.hidden)return;
+  if(['rotate','reflect','symc'].includes(S.tool)){xfClick(q,e);return}
   if(S.tool==='builder'){sbRefresh();SB.mode=Pathfinder.modeOf(e);const i=sbAt(q);SB.chosen=new Set(i>=0?[i]:[]);drag={mode:'build',last:q};render();return}
   if(S.tool==='erase'){drag={mode:'erase',done:false};eraseAt(q);return}
   if(S.tool==='scissors'){cutAt(q);return}
@@ -968,7 +1189,8 @@ cv.addEventListener('pointermove',e=>{
   if(S.tool==='builder'){sbRefresh();SB.hover=sbAt(q);snapNow=null;render();return}
   if(S.tool==='scissors'){const p=cutPreview(q);hoverObj=p?p.id:null;snapNow=p?{type:'int',x:p.x,y:p.y}:null;render();return}
   if(drag){moveDrag(q,e);render();return}
-  const ih=instHit(q);
+  const ih=instHit(q),hd=handleAt(q);
+  if(hd){cv.dataset.over=hd.k==='rot'?'rot':'tip';snapNow=null;hoverObj=null;render();return}
   cv.dataset.over=ih?(ih.part==='body'?(passThrough(q)?'':'inst'):ih.part==='rot'||ih.part==='knob'?'rot':'tip'):'';
   const pick=S.tool==='scissors'||(S.tool==='cote'&&!pending.length)||['perp','par'].includes(S.tool)&&!pending.length||S.tool==='erase'||S.tool==='move'||((S.tool==='mid'||S.tool==='medi'||S.tool==='report')&&!pending.length);
   snapNow=['move','hand'].includes(S.tool)?null:(['perp','par'].includes(S.tool)&&!pending.length?null:snapAt(q));
@@ -985,6 +1207,8 @@ function endPointer(){
   if(drag&&drag.mode==='build'){drag=null;sbApply();return}
   if(drag){
     if(drag.mode==='sel'&&!drag.done)sel=new Set(groupOf(drag.id)); // simple clic dans une sélection : ne garder que cet élément
+    if(drag.mode==='sel'&&drag.done&&drag.d)recordXf(Mx.tr(...drag.d),false); // un déplacement compte pour Ctrl+D
+    if(drag.mode==='xf'&&drag.done&&drag.M)recordXf(drag.M,false);
     if(drag.trace){const t=drag.trace;if(Math.abs(t.sweep)>.02){commit();const full=Math.abs(t.sweep)>=TAU-1e-3;objs.push({id:nid++,t:'arcfix',cx:t.c[0],cy:t.c[1],r:t.r,a0:t.a0,sw:full?TAU:t.sweep,color:S.color,size:S.size,dash:dashOf('compass')})}}
     if(drag.mode==='inst'&&drag.n!=='compass')settleInst(drag.n);
     drag=null;snapNow=null;save();render();
@@ -1027,7 +1251,8 @@ function settleInst(n){
   if(best||s.type!=='free')toastQuiet('Aimanté');
 }
 // points libres (et arcs tracés au compas) dont dépend la sélection : ce sont eux qu'on déplace
-function movable(){
+function movable(){return movableOf(sel)}
+function movableOLD(){
   const out=new Map(),seen=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
   const walk=id=>{if(seen.has(id))return;seen.add(id);const o=byId.get(id);if(!o)return;
     if(o.t==='pt')out.set(id,{x:o.x,y:o.y});else if(o.t==='arcfix')out.set(id,{cx:o.cx,cy:o.cy});else if(o.t==='paint'||o.t==='shape')out.set(id,{polys:o.polys});else if(FIX.has(o.t))out.set(id,{...o});
@@ -1075,9 +1300,9 @@ function applyMove(o,v,d){
     for(const[x,y]of pairs){o[x]=v[x]+d[0];o[y]=v[y]+d[1]}return}
   if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint'||o.t==='shape')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
 function shiftSel(d){ // déplacer la sélection d'un vecteur (px de la feuille)
-  const m=movable();if(!m.size)return;commit();
+  const m=movable();if(!m.size)return;commit(true);
   for(const o of objs){const v=m.get(o.id);if(v)applyMove(o,v,d)}
-  save();render();
+  recordXf(Mx.tr(...d),false);save();render();
 }
 function deleteSel(){
   if(!sel.size)return;commit();let n=0;for(const id of[...sel])if(objs.some(o=>o.id===id))n+=removeWithDeps(id);
@@ -1090,9 +1315,10 @@ function moveDrag(q,e){
     for(const o of objs){const g=G.get(o.id);if(g&&touches(o,g,drag.a,drag.b))groupOf(o.id).forEach(i=>sel.add(i))}
     return;
   }
+  if(drag.mode==='xf'){xfDrag(q,e);return}
   if(drag.mode==='sel'){
     let d=sub(q,drag.start);if(!drag.done&&len(d)*Z<2)return; // petit seuil pour ne pas déplacer sur un simple clic
-    if(!drag.done){commit();drag.done=true}
+    if(!drag.done){commit(true);drag.done=true}drag.d=d;
     for(const o of objs){const v=drag.orig.get(o.id);if(v)applyMove(o,v,d)}
     return;
   }
@@ -1207,14 +1433,20 @@ document.addEventListener('keydown',e=>{
     else if(k==='0'){e.preventDefault();fit()}else if(k==='1'){e.preventDefault();zoomAt(1)}
     else if(k==='a'){e.preventDefault();setTool('move');sel=new Set(objs.map(o=>o.id));render()}
     else if(k==='g'){e.preventDefault();glue()}
+    else if(k==='c'){if(copySel())e.preventDefault()}
+    else if(k==='x'){if(copySel()){e.preventDefault();deleteSel()}}
+    else if(k==='v'){e.preventDefault();pasteClip()}
+    else if(k==='d'){e.preventDefault();again()}
     else if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}else if(k==='z'&&e.shiftKey){e.preventDefault();redoF()}else if(k==='y'){e.preventDefault();toggleOutline()}
     return;
   }
   if(e.key===' '){e.preventDefault();if(!space){space=true;cv.dataset.space='1'}return}
-  if(e.key==='Escape'){pending=[];sel.clear();closePop();render();return}
+  if(e.key==='Escape'){pending=[];xfCenter=null;sel.clear();closePop();render();return}
   if((e.key==='Delete'||e.key==='Backspace')&&sel.size){e.preventDefault();deleteSel();return}
   if(e.key.startsWith('Arrow')&&sel.size&&S.tool==='move'){e.preventDefault();const st=(e.shiftKey?10:1)*MM;shiftSel({ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[e.key]);return}
   if(e.shiftKey&&k==='e'){setTool('erase');return}
+  if(e.shiftKey&&k==='r'){setTool('rotate');return}
+  if(e.shiftKey&&k==='o'){setTool('reflect');return}
   if(e.shiftKey&&k==='m'){setTool('builder');return}
   if(k==='o'&&!e.shiftKey&&!e.altKey){toOrigin();return}
   if(!e.shiftKey&&!e.altKey&&KEYS[k])setTool(KEYS[k]);
