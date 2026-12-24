@@ -18,7 +18,7 @@ const SEL='#2f6fd6',BG_DEFAULT='#ffffff';
 const INST0={ruler:{on:false,x:120,y:260,a:0},square:{on:false,x:160,y:640,a:0},prot:{on:false,x:420,y:520,a:0},compass:{on:false,nx:300,ny:820,px:430,py:820}};
 // outils qui tracent une ligne : chacun garde son style (trait plein ou trait de construction en pointillés)
 const STYLED=['segment','line','ray','perp','par','medi','bis','circle','report','arc','angleval','compass'];
-const S={tool:'segment',color:COLORS[0],size:2,dashBy:{},magnet:true,unit:'cm',axes:false,showLen:true,showNames:true,bg:null,page:null,inst:structuredClone(INST0)};
+const S={tool:'segment',color:COLORS[0],size:2,dashBy:{},magnet:true,unit:'cm',axes:false,rulers:true,showPoints:true,showLen:true,showNames:true,bg:null,page:null,inst:structuredClone(INST0)};
 const dashOf=t=>!!S.dashBy[t];
 let objs=[],past=[],future=[],sel=new Set(),nid=1,W=794,H=1123,dpr=1,Z=1,OX=0,OY=0,VW=0,VH=0,fitted=true;
 let pending=[],mouse=null,snapNow=null,drag=null,pan=null,space=false,hoverObj=null,arcSweep=0,arcLast=null;
@@ -79,6 +79,7 @@ function geom(o){
       return{ci:1,c:[o.cx,o.cy],r:o.r,arc:o.full?null:[o.a0,o.a1,o.ccw]}}
     case'paint':return{paint:1,polys:o.polys,fill:o.fill};
     case'shape':return{shape:1,polys:o.polys,fill:o.fill}; // forme issue du Pathfinder
+    case'guide':return o.y!=null?{ln:1,p:[0,o.y],d:[1,0],t0:-Infinity,t1:Infinity,kind:'line',guide:1}:{ln:1,p:[o.x,0],d:[0,1],t0:-Infinity,t1:Infinity,kind:'line',guide:1}; // repère tiré d'une règle
     // éléments figés : ils gardent leur forme mais ne dépendent plus de rien
     case'lnfix':return{ln:1,p:[o.px,o.py],d:[o.dx,o.dy],t0:o.t0==null?-Infinity:o.t0,t1:o.t1==null?Infinity:o.t1,kind:o.kind};
     case'cotefix':{const A=[o.ax,o.ay],B=[o.bx,o.by];return{co:1,A,B,n:perp(norm(sub(B,A))),off:o.off}}
@@ -331,6 +332,8 @@ function strokeStyle(x,o,hl){
   x.setLineDash(o.dash?[6,5]:[]);
 }
 function drawObj(x,o,g,hl){
+  if(g.guide){const vr=viewRect();x.save();x.setLineDash([]);x.strokeStyle=hl?SEL:GUIDE;x.lineWidth=(hl?2:1)/Z;x.beginPath();
+    if(o.y!=null){x.moveTo(vr[0],o.y);x.lineTo(vr[2],o.y)}else{x.moveTo(o.x,vr[1]);x.lineTo(o.x,vr[3])}x.stroke();x.restore();return}
   if(g.ln){
     const vc=[(VW/2-OX)/Z,(VH/2-OY)/Z],tc=dot(sub(vc,g.p),g.d),B=Math.max(W+H,(VW+VH)/Z)*1.5; // couvre la vue et la feuille
     const t0=Math.max(g.t0,Math.min(tc,0)-B),t1=Math.min(g.t1,Math.max(tc,0)+B),a=add(g.p,mul(g.d,t0)),b=add(g.p,mul(g.d,t1));
@@ -393,9 +396,9 @@ function drawFigure(x,overlay){
   // cadre pointillé autour des groupes sélectionnés
   if(overlay){const gs=new Set(objs.filter(o=>sel.has(o.id)&&o.grp!=null).map(o=>o.grp));
     for(const gid of gs){const b=boxOf(objs.filter(o=>o.grp===gid));if(b){x.save();x.setLineDash([5/Z,4/Z]);x.strokeStyle=SEL;x.lineWidth=1/Z;x.strokeRect(b[0]-8/Z,b[1]-8/Z,b[2]-b[0]+16/Z,b[3]-b[1]+16/Z);x.restore()}}}
-  for(const o of objs){const g=G.get(o.id);if(g&&!g.pt)drawObj(x,o,g,overlay&&(sel.has(o.id)||o.id===hoverObj))}
+  for(const o of objs){const g=G.get(o.id);if(g&&!g.pt&&(overlay||!g.guide))drawObj(x,o,g,overlay&&(sel.has(o.id)||o.id===hoverObj))} // les repères ne sont pas exportés
   if(S.showLen)for(const o of objs){const g=G.get(o.id);if(g&&g.ln&&o.t==='seg'){const m=add(g.p,mul(g.d,g.t1/2)),n=perp(g.d);label(x,cm(g.t1),add(m,mul(n[1]>0?mul(n,-1):n,12)),o.color,'center')}}
-  for(const o of objs){const g=G.get(o.id);if(g&&g.pt)drawPoint(x,o,g,overlay&&(sel.has(o.id)||o.id===hoverObj))}
+  for(const o of objs){const g=G.get(o.id);if(!g||!g.pt)continue;const hl=overlay&&(sel.has(o.id)||o.id===hoverObj);if(S.showPoints||hl)drawPoint(x,o,g,hl)} // points masqués : visibles seulement s'ils sont sélectionnés ou survolés
 }
 function render(){
   compute();
@@ -416,7 +419,7 @@ function render(){
   if(S.inst.prot.on)drawProt(c);
   if(S.inst.compass.on)drawCompass(c);
   if(drag&&drag.trace)traceArc(c);
-  drawSelBox();drawXfAids();
+  drawSelBox();drawXfAids();drawGuideGhost();
   // cadre de sélection
   if(drag&&drag.mode==='marquee'){const[a,b]=[drag.a,drag.b];c.save();c.setLineDash([4/Z,3/Z]);c.strokeStyle=SEL;c.lineWidth=1/Z;c.fillStyle='rgba(47,111,214,.08)';c.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);c.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);c.restore()}
   // repère d'accroche
@@ -424,7 +427,7 @@ function render(){
   liveMeasure();
   if(S.tool==='builder'&&SB.mouse)Pathfinder.badge(c,SB.mouse[0],SB.mouse[1],SB.mode);
   $('undo').disabled=!past.length;$('redo').disabled=!future.length;$('del').disabled=!sel.size;
-  updateBars();
+  updateBars();drawRulers();
 }
 // --- mesure en direct : toujours lisible à côté de la souris, quel que soit le zoom
 const nm=id=>{const o=objs.find(x=>x.id===id);return o&&o.name||''};
@@ -437,7 +440,7 @@ function measureText(){
       return segs.slice(0,3).join('   ')||null;
     }
     if(drag.n==='compass'&&drag.part!=='body')return'r = '+cm(compassGeo().r)+(drag.trace?'   '+fmtNum(Math.abs(drag.trace.sweep)*180/Math.PI,1)+'°':'');
-    if(drag.mode==='xf')return drag.info||null;
+    if(drag.mode==='xf'||drag.mode==='rotdrag')return drag.info||null;
     if(drag.part==='rot'){const a=S.inst[drag.n].a;return fmtNum(mod(-a*180/Math.PI,360),1)+'°'}
     return null;
   }
@@ -523,7 +526,7 @@ const TOOLS=[
   {t:'angle',n:'Mesurer un angle (rapporteur)',k:'G',h:'Mesurer un angle : cliquez un point du premier côté, le sommet, puis un point du second côté.',i:'<path d="M2 15h14M2 15L11 3"/><path d="M8 15A6 6 0 0 0 5.6 10.2"/>'},
   {t:'cote',n:'Cotation',k:'Q',h:'Cotation : cliquez un segment, deux points ou un cercle, puis déplacez la souris pour placer la cote et cliquez.',i:'<path d="M3 13h12"/><path d="M3 10v6M15 10v6" stroke-width="1.1"/><path d="M5.5 11.4L3.4 13l2.1 1.6M12.5 11.4l2.1 1.6-2.1 1.6" stroke-width="1.1"/><path d="M6 6.5h6" stroke-width="2.4"/>'},
   {t:'angleval',n:'Angle de mesure donnée',k:'T',h:'Angle donné : cliquez un point du premier côté, puis le sommet, et entrez la mesure.',i:'<path d="M2 15h14M2 15L11 3"/><text x="10" y="13" font-size="7" fill="currentColor" stroke="none">°</text>'},
-  {t:'rotate',n:'Rotation autour d’un point',k:'Maj+R',h:'Rotation : sélectionnez des éléments (V), puis cliquez le centre de rotation et entrez l’angle. « Copier » tourne une copie. Ctrl+D répète.',i:'<path d="M14.5 9A5.5 5.5 0 1 1 9 3.5"/><path d="M9 1.2l2.4 2.3L9 5.8"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/>'},
+  {t:'rotate',n:'Rotation autour d’un point',k:'Maj+R',h:'Rotation : sélectionnez (V), cliquez le centre, puis glissez pour tourner (Maj : 15°, Alt au relâchement : copie) ou entrez l’angle. Ctrl+D répète.',i:'<path d="M14.5 9A5.5 5.5 0 1 1 9 3.5"/><path d="M9 1.2l2.4 2.3L9 5.8"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/>'},
   {t:'reflect',n:'Symétrie axiale',k:'Maj+O',h:'Symétrie axiale : sélectionnez des éléments (V), puis cliquez l’axe (droite, segment) ou deux points. Crée le symétrique ; Maj+clic déplace l’original. Ctrl+D répète.',i:'<path d="M9 1.5v15" stroke-dasharray="2 2"/><path d="M7 4L2 14h5zM11 4l5 10h-5z"/>'},
   {t:'symc',n:'Symétrie centrale',k:'',h:'Symétrie centrale : sélectionnez des éléments (V), puis cliquez le centre. Crée le symétrique ; Maj+clic déplace l’original. Ctrl+D répète.',i:'<path d="M2 12l4-7 3 4M16 6l-4 7-3-4"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/>'},
   {t:'scissors',n:'Ciseaux',k:'X',h:'Ciseaux : cliquez sur un segment pour le couper en deux à cet endroit. Un cercle s’ouvre à la 1re coupe et se sépare à la 2e.',i:'<circle cx="5" cy="13.5" r="2.3"/><circle cx="13" cy="13.5" r="2.3"/><path d="M6.6 11.8L13 2.5M11.4 11.8L5 2.5"/>'},
@@ -616,7 +619,7 @@ function reportR(){ // écartement pris pour le report de longueur
 
 // --- clics
 function toolClick(q,e){
-  const t=S.tool,s=snapAt(q);
+  const t=S.tool,s=(e&&e.shiftKey&&shiftPoint(q))||snapAt(q); // Maj : horizontale, verticale ou 45°
   const takePoint=()=>{if(s.type!=='pt')commit();const id=materialize(s);save();return id};
   const segUnder=()=>s.type==='pt'?null:hitObj(q,(o,g)=>g.ln&&o.t==='seg');
   const finish=o=>{commit();addObj(o);pending=[];save()};
@@ -673,7 +676,7 @@ function toolClick(q,e){
 // --- petite fenêtre (renommer un point, mesure d'angle)
 const pop=$('pop');
 function closePop(){pop.hidden=true;pop.innerHTML=''}
-function placePop(p){const x=p[0]*Z+OX,y=p[1]*Z+OY;pop.style.left=Math.max(4,Math.min(VW-260,x+12))+'px';pop.style.top=Math.max(4,Math.min(VH-60,y+12))+'px'}
+function placePop(p){const x=p[0]*Z+OX+sheet.offsetLeft,y=p[1]*Z+OY+sheet.offsetTop;pop.style.left=Math.max(4,Math.min(VW-260,x+12))+'px';pop.style.top=Math.max(4,Math.min(VH-60,y+12))+'px'}
 function askAngle(){
   const v=P(pending[1]);
   pop.innerHTML=`<label for="degIn">Angle</label><input id="degIn" type="number" inputmode="decimal" step="any" value="60"><span>°</span>
@@ -827,7 +830,7 @@ function floodRegion(q){
   // 1. toutes les lignes et tous les cercles deviennent des murs (traits pleins, même en pointillés)
   const cc=document.createElement('canvas');cc.width=w;cc.height=h;
   const x=cc.getContext('2d',{willReadFrequently:true});x.setTransform(k,0,0,k,-x0*k,-y0*k);x.lineCap='round';x.strokeStyle='#000';
-  for(const o of objs){const g=G.get(o.id);if(g&&g.shape){x.lineWidth=Math.max(1.5/k,o.size);x.stroke(paintPath(g));continue}if(!g||!(g.ln||g.ci))continue;x.lineWidth=Math.max(1.5/k,o.size);x.beginPath();
+  for(const o of objs){const g=G.get(o.id);if(g&&g.shape){x.lineWidth=Math.max(1.5/k,o.size);x.stroke(paintPath(g));continue}if(!g||!(g.ln||g.ci)||g.guide)continue;x.lineWidth=Math.max(1.5/k,o.size);x.beginPath();
     if(g.ln){const B=(ww+hh)*2+len(sub(g.p,[x0,y0])),t0=Math.max(g.t0,-B),t1=Math.min(g.t1,B);x.moveTo(...add(g.p,mul(g.d,t0)));x.lineTo(...add(g.p,mul(g.d,t1)))}
     else if(g.arc)x.arc(g.c[0],g.c[1],g.r,g.arc[0],g.arc[1],g.arc[2]);else x.arc(g.c[0],g.c[1],g.r,0,TAU);
     x.stroke()}
@@ -938,6 +941,7 @@ function applyAffine(o,v,M){
   const set=(x,y,p)=>{o[x]=p[0];o[y]=p[1]};
   switch(o.t){
     case'pt':set('x','y',P('x','y'));break;
+    case'guide':if(v.y!=null)o.y=Mx.ap(M,[0,v.y])[1];else o.x=Mx.ap(M,[v.x,0])[0];break;
     case'paint':case'shape':o.polys=v.polys.map(r=>r.map(p=>Mx.ap(M,p)));break;
     case'arcfix':{set('cx','cy',P('cx','cy'));o.r=v.r*k;
       const sw=v.sw!=null?v.sw:(v.full?TAU:v.ccw?-mod(v.a0-v.a1,TAU):mod(v.a1-v.a0,TAU));
@@ -953,7 +957,7 @@ function applyAffine(o,v,M){
 function movableOf(ids){
   const out=new Map(),seen=new Set(),byId=new Map(objs.map(o=>[o.id,o]));
   const walk=id=>{if(seen.has(id))return;seen.add(id);const o=byId.get(id);if(!o)return;
-    if(o.t==='pt'||o.t==='arcfix'||o.t==='paint'||o.t==='shape'||FIX.has(o.t))out.set(id,structuredClone(o));
+    if(o.t==='pt'||o.t==='arcfix'||o.t==='paint'||o.t==='shape'||o.t==='guide'||FIX.has(o.t))out.set(id,structuredClone(o));
     for(const k of REFS)if(o[k]!=null)walk(o[k]);};
   for(const id of ids)walk(id);
   return out;
@@ -1126,6 +1130,141 @@ function drawSpacing(){
   c.restore();
 }
 
+/* ============================================================
+   Règles et repères, enregistrement de l'image, rotation à la souris, Maj pendant le tracé
+   ============================================================ */
+// --- Maj pendant le tracé : horizontale, verticale ou diagonale (pas de 45°)
+const SHIFT_TOOLS=['segment','line','ray','mid','medi','cote'];
+function shiftPoint(q){
+  if(!SHIFT_TOOLS.includes(S.tool)||pending.length!==1||typeof pending[0]!=='number')return null;
+  const a=P(pending[0]);if(!a)return null;
+  const v=sub(q,a),t=Math.round(ang(v)/(Math.PI/4))*(Math.PI/4),u=[Math.cos(t),Math.sin(t)],p=add(a,mul(u,dot(v,u)));
+  return{type:'free',x:p[0],y:p[1],edge:1,shift:1};
+}
+// --- rotation à la souris : après avoir cliqué le centre, glisser fait tourner la sélection
+// Maj : angles aimantés tous les 15° ; Alt au relâchement : tourner une copie
+function rotDrag(q,e){
+  const d=drag;if(!d.done&&len(sub(q,d.start))*Z<3)return;
+  if(!d.done){commit(true);d.done=true;closePop()}
+  let t=ang(sub(q,d.ctr))-ang(sub(d.start,d.ctr));if(e.shiftKey)t=Math.round(t/(Math.PI/12))*(Math.PI/12);
+  t=mod(t+Math.PI,TAU)-Math.PI;d.M=Mx.rot(d.ctr,t);d.alt=e.altKey;d.info=fmtNum(-t*180/Math.PI,1)+'°'+(e.altKey?'  (copie)':'');
+  for(const o of objs){const v=d.orig.get(o.id);if(v)applyAffine(o,v,d.M)}
+}
+function rotDragEnd(){
+  const d=drag;drag=null;
+  if(!d.done){xfClick(d.start,{shiftKey:false});return} // simple clic : nouveau centre
+  if(d.alt){for(const o of objs){const v=d.orig.get(o.id);if(v)applyAffine(o,v,Mx.id())}past.pop();runXf(d.M,true);toastQuiet('Copie tournée — Ctrl+D pour répéter')}
+  else{recordXf(d.M,false);save();render();toastQuiet('Tourné — Ctrl+D pour répéter')}
+}
+// --- règles (en haut et à gauche) et repères
+const RUL_W=20,GUIDE='#19b4d8';
+let guideDrag=null;
+function drawRulers(){
+  if(!S.rulers)return;
+  const mpos=mouse;
+  for(const[id,hz]of[['rulT',true],['rulL',false]]){
+    const el=$(id),w=el.clientWidth,h=el.clientHeight;if(!w||!h)continue;
+    if(el.width!==Math.round(w*dpr)||el.height!==Math.round(h*dpr)){el.width=Math.round(w*dpr);el.height=Math.round(h*dpr)}
+    const x=el.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
+    x.fillStyle=getComputedStyle(el).backgroundColor||'#fff';x.fillRect(0,0,w,h);
+    const O=hz?OX:OY,L=hz?w:h,mmPx=MM*Z;
+    // pas des graduations selon le zoom
+    const minor=mmPx>=6?1:mmPx>=2?5:mmPx>=.6?10:50,major=mmPx>=6?10:mmPx>=2?10:mmPx>=.6?50:100,labelEvery=mmPx*major>=38?major:major*5;
+    const w0=(0-O)/mmPx,w1=(L-O)/mmPx;
+    x.strokeStyle='#8a93a6';x.fillStyle='#5b6577';x.lineWidth=1;x.font='10px Inter,sans-serif';
+    x.beginPath();
+    for(let m=Math.ceil(w0/minor)*minor;m<=w1;m+=minor){
+      const s=Math.round(m*mmPx+O)+.5,big=m%major===0,len2=m%labelEvery===0?RUL_W:big?RUL_W*.55:RUL_W*.3;
+      if(hz){x.moveTo(s,h);x.lineTo(s,h-len2)}else{x.moveTo(w,s);x.lineTo(w-len2,s)}
+    }
+    x.stroke();
+    x.textBaseline='top';x.textAlign='left';
+    for(let m=Math.ceil(w0/labelEvery)*labelEvery;m<=w1;m+=labelEvery){
+      const s=m*mmPx+O,t=S.unit==='mm'?String(m):fmtNum(m/10,1);
+      if(hz)x.fillText(t,s+3,2);else{x.save();x.translate(2,s-3);x.rotate(-Math.PI/2);x.fillText(t,0,0);x.restore()}
+    }
+    // position de la souris
+    if(mpos){const s=(hz?mpos[0]:mpos[1])*Z+O;x.strokeStyle='#d6453d';x.beginPath();if(hz){x.moveTo(s,0);x.lineTo(s,h)}else{x.moveTo(0,s);x.lineTo(w,s)}x.stroke()}
+    x.strokeStyle='#d5dce7';x.beginPath();if(hz){x.moveTo(0,h-.5);x.lineTo(w,h-.5)}else{x.moveTo(w-.5,0);x.lineTo(w-.5,h)}x.stroke();
+  }
+}
+function guideSnap(v,hz){ // un repère tiré s'accroche à la coordonnée d'un point proche
+  if(!S.magnet||altDown)return v;const T=8/Z;let best=null;
+  for(const o of objs){const g=G.get(o.id);if(!g||!g.pt)continue;const c2=hz?g.y:g.x,d=Math.abs(c2-v);if(d<T&&(!best||d<best.d))best={d,c2}}
+  return best?best.c2:v;
+}
+for(const[id,hz]of[['rulT',true],['rulL',false]]){
+  const el=$(id);
+  el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);guideDrag={hz,v:null,inside:false}});
+  el.addEventListener('pointermove',e=>{
+    if(!guideDrag)return;const r=sheet.getBoundingClientRect(),q=pos(e);
+    guideDrag.inside=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
+    guideDrag.v=guideSnap(hz?q[1]:q[0],hz);mouse=q;render();
+  });
+  el.addEventListener('pointerup',()=>{
+    const g=guideDrag;guideDrag=null;
+    if(g&&g.inside&&g.v!=null){commit();objs.push({id:nid++,t:'guide',...(g.hz?{y:g.v}:{x:g.v}),color:GUIDE,size:1,dash:false});save();toastQuiet('Repère ajouté — sélectionnez-le pour le déplacer ou le supprimer')}
+    render();
+  });
+}
+function drawGuideGhost(){
+  if(!guideDrag||guideDrag.v==null)return;const vr=viewRect(),q=1/Z;
+  c.save();c.setLineDash([5*q,4*q]);c.strokeStyle=GUIDE;c.lineWidth=q;c.beginPath();
+  if(guideDrag.hz){c.moveTo(vr[0],guideDrag.v);c.lineTo(vr[2],guideDrag.v)}else{c.moveTo(guideDrag.v,vr[1]);c.lineTo(guideDrag.v,vr[3])}
+  c.stroke();c.restore();
+}
+function applyRulers(){$('wrap').classList.toggle('rulers',!!S.rulers);$('showRulers').checked=!!S.rulers}
+// --- enregistrer l'image
+const exp={zone:'fig',margin:10,scale:2,fmt:'png',bg:'sheet',axes:false,center:true,name:'figure'};
+try{Object.assign(exp,JSON.parse(localStorage.getItem('geometrie-export')||'{}'))}catch(e){}
+function exportCanvas(o,maxSide){
+  compute();
+  const vr=viewRect(),fb=figureBox(),m=o.margin*MM;let x0,y0,w,h,shift=[0,0];
+  if(o.zone==='page'&&!isInf()){
+    x0=0;y0=0;w=W;h=H;
+    if(o.center&&fb)shift=[W/2-(fb[0]+fb[2])/2,H/2-(fb[1]+fb[3])/2]; // la figure est centrée sur la feuille
+  }else{
+    const b=fb||vr;x0=b[0]-m;y0=b[1]-m;w=b[2]-b[0]+2*m;h=b[3]-b[1]+2*m; // la figure, centrée, avec la marge tout autour
+  }
+  let k=o.scale;if(maxSide)k=Math.min(k,maxSide/Math.max(w,h));
+  const cc=document.createElement('canvas');cc.width=Math.max(1,Math.round(w*k));cc.height=Math.max(1,Math.round(h*k));
+  const x=cc.getContext('2d');
+  if(o.bg!=='transparent'||o.fmt==='jpeg'){x.fillStyle=S.bg||BG_DEFAULT;x.fillRect(0,0,cc.width,cc.height)}
+  x.setTransform(k,0,0,k,(-x0+shift[0])*k,(-y0+shift[1])*k);x.lineCap='round';x.lineJoin='round';
+  const Zs=Z;Z=1; // tailles des croix et des textes : celles de la feuille réelle
+  if(o.axes)drawAxes(x,[x0-shift[0],y0-shift[1],x0+w-shift[0],y0+h-shift[1]]);
+  drawFigure(x,false);Z=Zs;
+  return{cc,w:Math.round(w*o.scale),h:Math.round(h*o.scale)};
+}
+const expDlg=$('expDlg');
+function syncExp(){
+  expDlg.querySelectorAll('[data-k]').forEach(b=>b.setAttribute('aria-pressed',String(exp[b.dataset.k])===b.dataset.v));
+  $('expMargin').value=exp.margin;$('expAxes').checked=exp.axes;$('expCenter').checked=exp.center;$('expName').value=exp.name;
+  $('expCenterRow').hidden=exp.zone!=='page'||isInf();$('expMarginRow').hidden=$('expMarginBox').hidden=exp.zone==='page'&&!isInf();
+  expDlg.querySelector('[data-k=zone][data-v=page]').disabled=isInf();
+  expDlg.querySelector('[data-k=bg][data-v=transparent]').disabled=exp.fmt==='jpeg';
+  const r=exportCanvas(exp,520);$('expSize').textContent=r.w+' × '+r.h+' px';
+  $('expPrev').src=r.cc.toDataURL(exp.fmt==='jpeg'?'image/jpeg':'image/png',.92);
+  try{localStorage.setItem('geometrie-export',JSON.stringify(exp))}catch(e){}
+}
+expDlg.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b||b.disabled)return;const v=b.dataset.v;exp[b.dataset.k]=b.dataset.k==='scale'?+v:v;if(exp.fmt==='jpeg'&&exp.bg==='transparent')exp.bg='sheet';syncExp()});
+$('expMargin').oninput=e=>{exp.margin=Math.max(0,parseFloat(e.target.value)||0);syncExp()};
+$('expAxes').onchange=e=>{exp.axes=e.target.checked;syncExp()};
+$('expCenter').onchange=e=>{exp.center=e.target.checked;syncExp()};
+$('expName').oninput=e=>{exp.name=e.target.value};
+$('exportBtn').onclick=()=>{if(isInf()&&exp.zone==='page')exp.zone='fig';syncExp();try{expDlg.showModal()}catch(e){expDlg.setAttribute('open','')}};
+$('expCancel').onclick=()=>expDlg.close();
+$('expGo').onclick=()=>{
+  const r=exportCanvas(exp),type=exp.fmt==='jpeg'?'image/jpeg':'image/png',ext=exp.fmt==='jpeg'?'jpg':'png';
+  const name=(exp.name||'figure').replace(/[^\p{L}\p{N} ._-]/gu,'').trim()||'figure';
+  r.cc.toBlob(blob=>{
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name+'.'+ext;document.body.appendChild(a);
+    try{a.click()}catch(e){}
+    setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},4000);
+    toast('Image enregistrée : '+name+'.'+ext+' (si rien ne se passe : clic droit sur l’aperçu → Enregistrer l’image sous)');
+  },type,.92);
+};
+
 // --- gomme : efface au clic et en glissant
 function eraseAt(q){
   const sp=snapAt(q,{pointsOnly:true,hit:true}),pt=sp.type==='pt'?sp.id:null,h=pt?null:hitObj(q);const id=pt??(h&&h.o.id);
@@ -1165,6 +1304,7 @@ cv.addEventListener('pointerdown',e=>{
     render();return;
   }
   if(S.tool==='angleval'&&!pop.hidden)return;
+  if(S.tool==='rotate'&&xfCenter&&sel.size){drag={mode:'rotdrag',ctr:xfCenter,start:q,orig:movableOf(sel),done:false};return} // glisser : rotation à la souris
   if(['rotate','reflect','symc'].includes(S.tool)){xfClick(q,e);return}
   if(S.tool==='builder'){sbRefresh();SB.mode=Pathfinder.modeOf(e);const i=sbAt(q);SB.chosen=new Set(i>=0?[i]:[]);drag={mode:'build',last:q};render();return}
   if(S.tool==='erase'){drag={mode:'erase',done:false};eraseAt(q);return}
@@ -1193,7 +1333,7 @@ cv.addEventListener('pointermove',e=>{
   if(hd){cv.dataset.over=hd.k==='rot'?'rot':'tip';snapNow=null;hoverObj=null;render();return}
   cv.dataset.over=ih?(ih.part==='body'?(passThrough(q)?'':'inst'):ih.part==='rot'||ih.part==='knob'?'rot':'tip'):'';
   const pick=S.tool==='scissors'||(S.tool==='cote'&&!pending.length)||['perp','par'].includes(S.tool)&&!pending.length||S.tool==='erase'||S.tool==='move'||((S.tool==='mid'||S.tool==='medi'||S.tool==='report')&&!pending.length);
-  snapNow=['move','hand'].includes(S.tool)?null:(['perp','par'].includes(S.tool)&&!pending.length?null:snapAt(q));
+  snapNow=e.shiftKey&&shiftPoint(q)?shiftPoint(q):['move','hand'].includes(S.tool)?null:(['perp','par'].includes(S.tool)&&!pending.length?null:snapAt(q));
   if(pick){const s=snapAt(q,{pointsOnly:true,hit:true});const h=s.type==='pt'?null:hitObj(q,S.tool==='perp'||S.tool==='par'?(o,g)=>!!g.ln:S.tool==='erase'||S.tool==='move'?()=>true:S.tool==='scissors'?(o,g)=>(g.ln&&o.t==='seg')||!!g.ci:S.tool==='cote'?(o,g)=>(g.ln&&o.t==='seg')||!!g.ci:(o,g)=>g.ln&&o.t==='seg');hoverObj=s.type==='pt'&&(S.tool==='erase'||S.tool==='move')?s.id:h?h.o.id:null;if(hoverObj!=null&&S.tool!=='erase'&&S.tool!=='move')snapNow=null}
   else if(!(['perp','par'].includes(S.tool)&&pending.length))hoverObj=null;
   if(S.tool==='arc'&&pending.length===2){const ce=P(pending[0]);if(ce){const a=ang(sub(q,ce));let d=a-arcLast;d=mod(d+Math.PI,TAU)-Math.PI;arcSweep+=d;arcLast=a}}
@@ -1205,6 +1345,7 @@ for(const ev of['keydown','keyup'])document.addEventListener(ev,e=>{if(S.tool===
 function endPointer(){
   if(pan){pan=null;delete cv.dataset.pan;return}
   if(drag&&drag.mode==='build'){drag=null;sbApply();return}
+  if(drag&&drag.mode==='rotdrag'){rotDragEnd();return}
   if(drag){
     if(drag.mode==='sel'&&!drag.done)sel=new Set(groupOf(drag.id)); // simple clic dans une sélection : ne garder que cet élément
     if(drag.mode==='sel'&&drag.done&&drag.d)recordXf(Mx.tr(...drag.d),false); // un déplacement compte pour Ctrl+D
@@ -1296,6 +1437,7 @@ function inRect(o,g,a,b){ // l'objet est-il entièrement dans le cadre ?
   return false;
 }
 function applyMove(o,v,d){
+  if(o.t==='guide'){if(v.y!=null)o.y=v.y+d[1];else o.x=v.x+d[0];return}
   if(FIX.has(o.t)){const pairs={lnfix:[['px','py']],cotefix:[['ax','ay'],['bx','by']],coterfix:[['cx','cy']],angfix:[['vx','vy']]}[o.t];
     for(const[x,y]of pairs){o[x]=v[x]+d[0];o[y]=v[y]+d[1]}return}
   if(o.t==='pt'){o.x=v.x+d[0];o.y=v.y+d[1]}else if(o.t==='paint'||o.t==='shape')o.polys=v.polys.map(r=>r.map(p=>add(p,d)));else{o.cx=v.cx+d[0];o.cy=v.cy+d[1]}}
@@ -1316,6 +1458,7 @@ function moveDrag(q,e){
     return;
   }
   if(drag.mode==='xf'){xfDrag(q,e);return}
+  if(drag.mode==='rotdrag'){rotDrag(q,e);return}
   if(drag.mode==='sel'){
     let d=sub(q,drag.start);if(!drag.done&&len(d)*Z<2)return; // petit seuil pour ne pas déplacer sur un simple clic
     if(!drag.done){commit(true);drag.done=true}drag.d=d;
@@ -1462,7 +1605,7 @@ function syncProps(){
   $('size').value=S.size;$('sizeVal').textContent=S.size+' px';
   syncStyles();$('magnet').checked=S.magnet;
   $('unit').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.unit));
-  $('axes').checked=S.axes;$('showLen').checked=S.showLen;$('showNames').checked=S.showNames;$('bgCol').value=S.bg||BG_DEFAULT;
+  $('axes').checked=S.axes;$('showPoints').checked=S.showPoints!==false;$('showLen').checked=S.showLen;$('showNames').checked=S.showNames;$('bgCol').value=S.bg||BG_DEFAULT;
 }
 function styleSel(prop,v){ // avec l'outil Déplacer, le style s'applique à l'objet sélectionné
   if(S.tool!=='move'||!sel.size)return;commit();for(const o of objs)if(sel.has(o.id))o[prop]=v;
@@ -1479,6 +1622,8 @@ $('dash').onclick=e=>{
 $('magnet').onchange=e=>{S.magnet=e.target.checked;snapNow=null;save();render();toastQuiet(S.magnet?'Aimant activé':'Aimant désactivé')};
 $('unit').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.unit=b.dataset.v;syncProps();save();render()};
 $('axes').onchange=e=>{S.axes=e.target.checked;save();render()};
+$('showPoints').onchange=e=>{S.showPoints=e.target.checked;save();render()};
+$('showRulers').onchange=e=>{S.rulers=e.target.checked;applyRulers();save();resize()};
 $('showLen').onchange=e=>{S.showLen=e.target.checked;save();render()};
 $('showNames').onchange=e=>{S.showNames=e.target.checked;save();render()};
 $('bgCol').oninput=e=>{S.bg=e.target.value;save();render()};
@@ -1525,6 +1670,7 @@ function toastQuiet(m){const t=$('toast');t.textContent=m;t.classList.add('on');
 
 // démarrage
 if(!TOOLS.some(t=>t.t===S.tool))S.tool='segment';
+if(S.rulers==null)S.rulers=true;if(S.showPoints==null)S.showPoints=true;applyRulers();
 syncProps();syncInst();setTool(S.tool);
 if(!S.page)openFmt(true);
 }
