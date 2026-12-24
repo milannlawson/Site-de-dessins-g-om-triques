@@ -45,3 +45,26 @@
 .sb i:hover,.sb i:active{background:rgba(29,36,51,.6)}
 .sb.v i{left:2px;right:2px}
 .sb.h i{top:2px;bottom:2px}
+
+/* règles (en haut et à gauche) */
+.rul{position:absolute;display:none;z-index:3;background:var(--paper)}
+.wrap.rulers .rul{display:block}
+#rulT{top:0;left:20px;right:0;height:20px;width:calc(100% - 20px);cursor:row-resize}
+#rulL{top:20px;left:0;bottom:40px;width:20px;height:calc(100% - 60px);cursor:col-resize}
+.rulC{top:0;left:0;width:20px;height:20px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.wrap.rulers .sheet{inset:20px 0 40px 20px}
+.wrap.rulers .sb.v{top:22px}
+.wrap.rulers .sb.h{left:22px}
+/* fenêtre Enregistrer l'image */
+#expDlg{width:min(560px,calc(100vw - 32px))}
+.expGrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;margin-bottom:8px}
+.expGrid>span{font-size:14px;color:var(--mute)}
+.expGrid .seg{flex-wrap:wrap}
+.expIn{display:flex;align-items:center;gap:6px;font-size:14px}
+.expIn input{min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--chip);font-size:16px;width:100%;max-width:220px}
+#expMargin{max-width:90px}
+.expPrev{margin-top:10px;display:grid;place-items:center;gap:4px;padding:10px;border-radius:10px;background:repeating-conic-gradient(#eef1f5 0 25%,#fff 0 50%) 0 0/16px 16px;max-height:280px}
+.expPrev img{max-width:100%;max-height:230px;box-shadow:0 2px 10px rgba(0,0,0,.2)}
+.expPrev small{font-size:12px;color:var(--mute);background:#fff;padding:1px 6px;border-radius:6px}
+.expNote{font-size:12px;color:var(--mute);margin:6px 0 0}
+.seg button:disabled{opacity:.4;cursor:default}
