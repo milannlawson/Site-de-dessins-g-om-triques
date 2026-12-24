@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dessin géométrique</title>
-<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, on mesure ou trace des angles, et le Pathfinder réunit, soustrait, intersecte ou divise les formes. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Ressemble à GeoGebra ou à une trousse de géométrie.">
+<meta name="claude:search" content="Feuille de constructions géométriques dans le navigateur, au format A4, A3, carré ou sur une toile infinie, avec des axes X et Y gradués à afficher ou masquer. On place des points, segments, droites, cercles et arcs par clics, en trait plein ou en trait de construction pointillé, avec un aimant qui accroche aux points et aux intersections, on construit milieux, perpendiculaires, parallèles, médiatrices et bissectrices, on mesure ou trace des angles, et le Pathfinder réunit, soustrait, intersecte ou divise les formes. Une règle graduée, une équerre, un rapporteur et un compas se déplacent et tournent sur la feuille, comme en classe. Des règles en haut et à gauche posent des repères, et la figure s’enregistre en image. Ressemble à GeoGebra ou à une trousse de géométrie.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -19,7 +19,9 @@
     <label class="chk" title="Accrocher les outils et les instruments aux points, intersections, segments, droites et cercles (maintenir Alt pour le couper un instant)"><input type="checkbox" id="magnet" checked>Aimanter</label>
     <label class="chk" title="Afficher les axes X (vert) et Y (rouge)"><input type="checkbox" id="axes">Axes</label>
     <label class="chk" title="Afficher la longueur des segments"><input type="checkbox" id="showLen">Longueurs</label>
+    <label class="chk" title="Afficher les points (croix)"><input type="checkbox" id="showPoints" checked>Points</label>
     <label class="chk" title="Afficher le nom des points"><input type="checkbox" id="showNames">Noms</label>
+    <label class="chk" title="Règles en haut et à gauche : glissez depuis une règle pour poser un repère"><input type="checkbox" id="showRulers" checked>Règles</label>
     <div class="seg" id="unit" role="group" aria-label="Unité des mesures">
       <button data-v="cm" aria-pressed="true" title="Mesures en centimètres">cm</button>
       <button data-v="mm" aria-pressed="false" title="Mesures en millimètres">mm</button>
@@ -45,6 +47,7 @@
     <button class="ib olb" id="outline" title="Contours seulement : tracés en 1 px, sans remplissage (Ctrl+Y)" aria-pressed="false"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 9s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="9" cy="9" r="2.4"/></svg>Contours</button>
     <button class="ib" id="clear" title="Tout effacer">Effacer</button>
     <button class="ib" id="copy" title="Copier la figure comme image">Copier l'image</button>
+    <button class="ib olb" id="exportBtn" title="Enregistrer la figure en image (PNG ou JPEG)"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v9M5 7.5l4 4 4-4M3 14.5h12"/></svg>Enregistrer</button>
   </div>
 </header>
 
@@ -58,6 +61,9 @@
   </aside>
   <div class="wrap" id="wrap">
     <div class="sheet" id="sheet"><canvas id="cv"></canvas></div>
+    <canvas class="rul" id="rulT" title="Glissez vers le bas pour poser un repère horizontal"></canvas>
+    <canvas class="rul" id="rulL" title="Glissez vers la droite pour poser un repère vertical"></canvas>
+    <span class="rul rulC"></span>
     <div class="sb h" id="sbH" hidden><i></i></div>
     <div class="sb v" id="sbV" hidden><i></i></div>
     <div class="pop" id="pop" hidden></div>
@@ -90,6 +96,24 @@
     <button class="ib" id="fmtCancel">Annuler</button>
     <button class="ib ok" id="fmtOk">Créer la feuille</button>
   </div>
+</dialog>
+
+<dialog id="expDlg" aria-labelledby="expTitle">
+  <h2 id="expTitle">Enregistrer l’image</h2>
+  <div class="expGrid">
+    <span>Zone</span><div class="seg"><button data-k="zone" data-v="fig">Figure centrée</button><button data-k="zone" data-v="page">Feuille entière</button></div>
+    <span id="expMarginRow" class="expRow"><label for="expMargin">Marge</label></span>
+    <label class="expIn" id="expMarginBox"><input id="expMargin" type="number" min="0" step="1" value="10"> mm</label>
+    <span>Taille</span><div class="seg"><button data-k="scale" data-v="1">×1</button><button data-k="scale" data-v="2">×2</button><button data-k="scale" data-v="3">×3</button><button data-k="scale" data-v="4">×4</button></div>
+    <span>Format</span><div class="seg"><button data-k="fmt" data-v="png">PNG</button><button data-k="fmt" data-v="jpeg">JPEG</button></div>
+    <span>Fond</span><div class="seg"><button data-k="bg" data-v="sheet">Couleur de la feuille</button><button data-k="bg" data-v="transparent">Transparent</button></div>
+    <span>Nom</span><label class="expIn"><input id="expName" type="text" value="figure"></label>
+  </div>
+  <label class="chk"><input type="checkbox" id="expAxes">Inclure les axes</label>
+  <label class="chk" id="expCenterRow"><input type="checkbox" id="expCenter" checked>Centrer la figure sur la feuille</label>
+  <div class="expPrev"><img id="expPrev" alt="Aperçu de l’image enregistrée"><small id="expSize"></small></div>
+  <p class="expNote">Si le téléchargement ne démarre pas, faites un clic droit sur l’aperçu puis « Enregistrer l’image sous ».</p>
+  <div class="dlgBtns"><button class="ib" id="expCancel">Annuler</button><button class="ib ok" id="expGo">Enregistrer</button></div>
 </dialog>
 
 <script src="polygon-clipping.min.js"></script>
