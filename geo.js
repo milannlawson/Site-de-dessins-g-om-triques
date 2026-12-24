@@ -1188,26 +1188,45 @@ function drawRulers(){
     x.strokeStyle='#d5dce7';x.beginPath();if(hz){x.moveTo(0,h-.5);x.lineTo(w,h-.5)}else{x.moveTo(w-.5,0);x.lineTo(w-.5,h)}x.stroke();
   }
 }
-function guideSnap(v,hz){ // un repère tiré s'accroche à la coordonnée d'un point proche
-  if(!S.magnet||altDown)return v;const T=8/Z;let best=null;
-  for(const o of objs){const g=G.get(o.id);if(!g||!g.pt)continue;const c2=hz?g.y:g.x,d=Math.abs(c2-v);if(d<T&&(!best||d<best.d))best={d,c2}}
-  return best?best.c2:v;
+// points d'accroche des repères : tous les points et toutes les intersections (sauf avec le repère déplacé lui-même)
+function guideTargets(skipId){
+  const out=[];
+  for(const o of objs){const g=G.get(o.id);if(g&&g.pt)out.push([g.x,g.y])}
+  const curves=objs.filter(o=>o.id!==skipId&&(()=>{const g=G.get(o.id);return g&&(g.ln||g.ci)})());
+  for(let i=0;i<curves.length;i++)for(let j=i+1;j<curves.length;j++)for(const p of inter(G.get(curves[i].id),G.get(curves[j].id)))if(p)out.push(p);
+  return out;
 }
+// un repère s'accroche à la hauteur (ou l'abscisse) d'un point ou d'une intersection proche ; q = position de la souris
+function guideSnap(v,hz,q,targets){
+  guideHit=null;if(!S.magnet||altDown)return v;
+  const T=8/Z;let best=null;
+  for(const p of targets||guideTargets()){const d=Math.abs((hz?p[1]:p[0])-v);if(d>=T)continue;
+    const far=q?Math.abs((hz?p[0]:p[1])-(hz?q[0]:q[1])):0; // à écart égal, le plus proche de la souris
+    if(!best||d<best.d-1e-6||(Math.abs(d-best.d)<1e-6&&far<best.far))best={d,far,p}}
+  if(!best)return v;guideHit=best.p;return hz?best.p[1]:best.p[0];
+}
+let guideHit=null;
+
 for(const[id,hz]of[['rulT',true],['rulL',false]]){
   const el=$(id);
-  el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);guideDrag={hz,v:null,inside:false}});
+  el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);guideDrag={hz,v:null,inside:false,targets:(compute(),guideTargets())}});
   el.addEventListener('pointermove',e=>{
     if(!guideDrag)return;const r=sheet.getBoundingClientRect(),q=pos(e);
     guideDrag.inside=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
-    guideDrag.v=guideSnap(hz?q[1]:q[0],hz);mouse=q;render();
+    guideDrag.v=guideSnap(hz?q[1]:q[0],hz,q,guideDrag.targets);mouse=q;render();
   });
   el.addEventListener('pointerup',()=>{
-    const g=guideDrag;guideDrag=null;
+    const g=guideDrag;guideDrag=null;guideHit=null;
     if(g&&g.inside&&g.v!=null){commit();objs.push({id:nid++,t:'guide',...(g.hz?{y:g.v}:{x:g.v}),color:GUIDE,size:1,dash:false});save();toastQuiet('Repère ajouté — sélectionnez-le pour le déplacer ou le supprimer')}
     render();
   });
 }
+function drawGuideHit(){
+  if(!guideHit||!(guideDrag||drag&&drag.mode==='sel'))return;const q=1/Z;
+  c.save();c.setLineDash([]);c.strokeStyle=SEL;c.lineWidth=1.5*q;c.beginPath();c.arc(guideHit[0],guideHit[1],7*q,0,TAU);c.stroke();c.restore();
+}
 function drawGuideGhost(){
+  drawGuideHit();
   if(!guideDrag||guideDrag.v==null)return;const vr=viewRect(),q=1/Z;
   c.save();c.setLineDash([5*q,4*q]);c.strokeStyle=GUIDE;c.lineWidth=q;c.beginPath();
   if(guideDrag.hz){c.moveTo(vr[0],guideDrag.v);c.lineTo(vr[2],guideDrag.v)}else{c.moveTo(guideDrag.v,vr[1]);c.lineTo(guideDrag.v,vr[3])}
@@ -1352,7 +1371,7 @@ function endPointer(){
     if(drag.mode==='xf'&&drag.done&&drag.M)recordXf(drag.M,false);
     if(drag.trace){const t=drag.trace;if(Math.abs(t.sweep)>.02){commit();const full=Math.abs(t.sweep)>=TAU-1e-3;objs.push({id:nid++,t:'arcfix',cx:t.c[0],cy:t.c[1],r:t.r,a0:t.a0,sw:full?TAU:t.sweep,color:S.color,size:S.size,dash:dashOf('compass')})}}
     if(drag.mode==='inst'&&drag.n!=='compass')settleInst(drag.n);
-    drag=null;snapNow=null;save();render();
+    drag=null;snapNow=null;guideHit=null;save();render();
   }
 }
 cv.addEventListener('pointerup',endPointer);cv.addEventListener('pointercancel',endPointer);
@@ -1461,7 +1480,14 @@ function moveDrag(q,e){
   if(drag.mode==='rotdrag'){rotDrag(q,e);return}
   if(drag.mode==='sel'){
     let d=sub(q,drag.start);if(!drag.done&&len(d)*Z<2)return; // petit seuil pour ne pas déplacer sur un simple clic
-    if(!drag.done){commit(true);drag.done=true}drag.d=d;
+    if(!drag.done){commit(true);drag.done=true}
+    // un repère seul s'aimante aux points et aux intersections
+    const only=sel.size===1&&objs.find(o=>sel.has(o.id));
+    if(only&&only.t==='guide'){const v0=drag.orig.get(only.id),hz=v0.y!=null;
+      if(!drag.targets)drag.targets=guideTargets(only.id);
+      const nv=guideSnap((hz?v0.y:v0.x)+(hz?d[1]:d[0]),hz,q,drag.targets);d=hz?[0,nv-v0.y]:[nv-v0.x,0]}
+    else guideHit=null;
+    drag.d=d;
     for(const o of objs){const v=drag.orig.get(o.id);if(v)applyMove(o,v,d)}
     return;
   }
